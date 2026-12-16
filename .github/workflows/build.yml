@@ -4,7 +4,7 @@
 #     the Actions page: also build all three downloads and start each once with
 #     --self-test, and open the real app window once on Windows and Mac with
 #     --window-test. Builds from main replace the files on the "latest-build" test
-#     release (Releases page); they are also kept on the run for 5 days (Artifacts).
+#     release (Releases page).
 #   - A tag also publishes a GitHub release with the three files.
 # While the repository is private, builds use the free monthly GitHub Actions
 # minutes (a Mac minute counts as 10), so bundle changes into fewer pushes.
@@ -189,15 +189,17 @@ jobs:
             sleep $((i * 10))
           done
           exit 1
+      # Only a version tag needs this copy (the release job below picks it up). Everyday
+      # builds are already on the latest-build page, and copies fill the Actions storage.
       - uses: actions/upload-artifact@v6
-        continue-on-error: true      # a full storage quota must not fail a good build
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: ribprint-${{ matrix.name }}
           path: out/*
           if-no-files-found: error
-          retention-days: 5
+          retention-days: 1
       - uses: actions/upload-artifact@v6
-        if: always()
+        if: failure()                # the reports are also printed in the log above
         continue-on-error: true
         with:
           name: selftest-${{ matrix.name }}
