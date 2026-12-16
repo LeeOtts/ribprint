@@ -281,6 +281,17 @@ def run(report_path: str | None = None) -> int:
             httpd.shutdown()
     check("app's local server", server)
 
+    def licenses():
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "licenses.txt")
+        if not getattr(sys, "frozen", False) and not os.path.exists(path):
+            return "running from source, nothing packed in"
+        text = open(path, encoding="utf-8").read()
+        missing = [n for n in ("ribprint", "Python ", "numpy ", "scipy ", "simpleitk ", "pydicom ", "trimesh ")
+                   if f"\n{n}".lower() not in text.lower()]
+        assert not missing, f"missing: {missing}"
+        return f"{len(text) // 1000} kB of license texts"
+    check("licenses of the packed-in libraries", licenses)
+
     note("RESULT: " + ("PASSED" if not failed else "FAILED: " + ", ".join(failed)))
     if report_path:
         with open(report_path, "w", encoding="utf-8") as fh:

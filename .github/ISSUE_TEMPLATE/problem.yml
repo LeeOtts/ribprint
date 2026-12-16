@@ -1,0 +1,33 @@
+name: Something went wrong
+description: Tell us what happened
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Please don't attach your scan, or pictures that show a name, date of birth or hospital number.**
+        Everything posted here is public. ribprint can't give medical advice: for questions about your scan or your health, ask your doctor.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: dropdown
+    id: computer
+    attributes:
+      label: Your computer
+      options: [Windows, Mac, Linux]
+    validations:
+      required: true
+  - type: input
+    id: scan
+    attributes:
+      label: What kind of scan? (only if you know)
+      placeholder: "for example: chest CT, 1 mm slices, no dye"
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I have not attached a scan or anything that shows who a patient is.
+          required: true

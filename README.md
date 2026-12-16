@@ -340,4 +340,5 @@ dist/ribprint --self-test result.txt      # Windows: dist\ribprint.exe
 ## License
 
 [MIT](LICENSE): free for anyone to use, change and share, as long as the license
-notice stays with it.
+notice stays with it. The downloads also contain other open-source software; the app shows
+those licenses under **About**.

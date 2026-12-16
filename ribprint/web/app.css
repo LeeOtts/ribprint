@@ -125,3 +125,10 @@ body.page-view #v3d .vt { right:296px; }
 body.page-view #v3d.folded-card .vt { right:8px; }
 body.page-view #v3d .vt { font-size:13px; top:8px; }
 body.page-view .vbtn button, body.page-view .vbtn select { font-size:12.5px; padding:4px 9px; }
+/* About box: safety note and licenses */
+#btnAbout { font-size:12px; padding:3px 8px; white-space:nowrap; }
+#about { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:11; }
+#about[hidden] { display:none; }
+#about .box { background:var(--card); color:var(--ink); border-radius:10px; padding:16px; width:min(680px, 92vw); max-height:88vh; overflow:auto; }
+#about h2 { margin:0 0 8px; font-size:16px; }
+#about pre { max-height:36vh; overflow:auto; white-space:pre-wrap; font-size:11px; background:var(--field); border:1px solid var(--line); border-radius:6px; padding:8px; }

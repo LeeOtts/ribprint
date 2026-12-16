@@ -6,7 +6,9 @@
 
 **New: one 3MF file for colour prints.** Export now also saves `print_model.3mf`: bone, cartilage (with the spinal discs) and calcium as three separate, named, coloured parts, lined up in place, so Bambu Studio, OrcaSlicer, PrusaSlicer and Cura can give each part its own filament. The shared viewer.html can download it too. In PrusaSlicer, click **Yes** when it asks to load the file as one object with several parts. In Bambu Studio the parts arrive on filament 1: click **Objects**, then pick the filament next to each part. If the model is bigger than your bed, scale the whole model, not single parts, so they stay lined up.
 
-**Test build.** Checked on fake scans only so far, so check every model before printing. Not a medical device.
+**New: an About box** with the safety note and the licenses of everything packed in.
+
+**Test build.** Checked on fake scans and a handful of real CTs, so check every model before printing. Not a medical device.
 
 ### Which file do I need?
 

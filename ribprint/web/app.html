@@ -129,10 +129,20 @@
     <label><input type="checkbox" id="c_overlay" checked> show colours</label>
     <label><select id="window"><option value="soft">soft tissue view</option><option value="bone">bone view</option></select></label></div>
   <div id="log">Open a CT scan (a DICOM folder, or a .nrrd / .nii.gz / .mha file) to begin. ribprint then finds the bone and cartilage and builds the 3D model by itself. Nothing leaves this computer.</div>
+  <button id="btnAbout" title="About ribprint, safety and licenses">Not a medical device · About</button>
 </footer>
 
 <div id="dialog" hidden><div class="box"><p id="dlgText"></p><input id="dlgInput" spellcheck="false">
   <div class="row2"><button id="dlgOk" class="primary">OK</button><button id="dlgCancel">Cancel</button></div></div></div>
+
+<div id="about" hidden role="dialog" aria-modal="true" aria-labelledby="aboutTitle"><div class="box">
+  <h2 id="aboutTitle">About ribprint</h2>
+  <p><b>ribprint is not a medical device.</b> The models are for understanding and education, not for diagnosis or
+    planning treatment. They can miss things or show things that aren't there. Talk to your doctor about what your scan shows.</p>
+  <p>Your scan stays on this computer. Nothing is uploaded.</p>
+  <p>ribprint is free and open source (MIT license). It is built with other open-source software, whose licenses are below.</p>
+  <pre id="aboutLic" tabindex="0">Loading…</pre>
+  <div class="row2"><button id="btnAboutClose" class="primary">Close</button></div></div></div>
 
 <script src="/web/viewer_core.js"></script>
 <script src="/web/app.js"></script>

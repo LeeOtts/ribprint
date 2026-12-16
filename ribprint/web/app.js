@@ -721,3 +721,20 @@ api("settings").then(s => { if (s && s.theme) { themeChoice = s.theme; applyThem
     if (s.busy) waitForJob();
   } catch (e) { setLog(e.message, true); }
 })();
+
+// ---------- About: safety note and the licenses of everything packed in ----------
+$("#btnAbout").onclick = async () => {
+  $("#about").hidden = false; $("#btnAboutClose").focus();
+  const el = $("#aboutLic"); if (el.dataset.done) return;
+  try {
+    const r = await fetch("/web/licenses.txt");
+    el.textContent = r.ok ? await r.text() : "This copy runs from the source code. See the LICENSE file there, and each library's own license.";
+    el.dataset.done = "1";
+  } catch (_) { el.textContent = "Could not load the licenses."; }
+};
+$("#btnAboutClose").onclick = () => { $("#about").hidden = true; $("#btnAbout").focus(); };
+$("#about").onclick = e => { if (e.target.id === "about") $("#btnAboutClose").click(); };
+// first in line for Esc, so it only closes this box and not the 3D model page behind it
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("#about").hidden) { e.stopImmediatePropagation(); $("#btnAboutClose").click(); }
+}, true);

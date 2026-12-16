@@ -11,6 +11,10 @@ with open(os.path.join(ROOT, "ribprint", "__init__.py"), encoding="utf-8") as fh
     VERSION = re.search(r'__version__ = "([^"]+)"', fh.read()).group(1)
 datas = [(os.path.join(ROOT, "ribprint", "web"), os.path.join("ribprint", "web"))]
 datas += collect_data_files("trimesh")
+# the license texts of everything packed in, shown in the app under About
+sys.path.insert(0, SPECPATH)
+import collect_licenses
+datas += [(collect_licenses.write(ROOT, os.path.join(ROOT, "build", "about", "licenses.txt")), os.path.join("ribprint", "web"))]
 hidden = ["tkinter", "tkinter.filedialog", "tkinter.messagebox", "skimage.measure", "skimage.morphology", "skimage.segmentation", "fast_simplification",
           "scipy.spatial", "scipy.ndimage", "scipy.sparse", "scipy.sparse.csgraph", "SimpleITK", "pydicom", "webview", "ribprint.app.selftest"]
 
