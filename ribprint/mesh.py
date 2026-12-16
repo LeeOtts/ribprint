@@ -1,0 +1,249 @@
+"""Turning masks into clean, watertight, print-ready meshes."""
+from __future__ import annotations
+
+import numpy as np
+import trimesh
+from scipy import sparse
+from skimage import measure
+
+
+def mask_to_mesh(mask: np.ndarray, spacing, smooth_iters: int = 15,
+                 min_piece_ml: float = 0.1, origin_mm=(0.0, 0.0, 0.0)) -> trimesh.Trimesh | None:
+    """Marching cubes on a 0/1 mask (padded so every surface closes), then
+    Taubin smoothing, which keeps the size. Output in millimetres, x/y/z = L/P/S.
+    Used for parts that stand alone (calcium spots); touching parts go through
+    joined_meshes so they meet flush."""
+    if not mask.any():
+        return None
+    m = np.pad(mask.astype(np.float32), 1)
+    verts, faces, _n, _v = measure.marching_cubes(m, level=0.5, spacing=tuple(spacing))
+    verts -= np.array(spacing)            # undo the padding offset
+    verts = verts[:, ::-1] + np.array(origin_mm)   # (z,y,x) -> (x,y,z)
+    mesh = trimesh.Trimesh(verts, faces[:, ::-1], process=True)
+    # Drop crumbs (separate tiny pieces print as loose bits).
+    parts = mesh.split(only_watertight=False)
+    with np.errstate(invalid="ignore", divide="ignore"):     # flat slivers have no volume
+        parts = [p for p in parts if abs(p.volume) / 1000.0 >= min_piece_ml] or parts
+    mesh = trimesh.util.concatenate(parts)
+    if smooth_iters:
+        # trimesh's nu is the size of the growing step (positive). A negative nu
+        # makes every pass shrink, which rounds off and thins every free end.
+        trimesh.smoothing.filter_taubin(mesh, lamb=0.5, nu=0.53, iterations=smooth_iters)
+    mesh.fix_normals()
+    return mesh
+
+
+# ---------- touching parts (bone, cartilage and discs) ----------
+
+def _surface_in_voxels(mask: np.ndarray, min_piece_vox: float = 0.0):
+    """Marching cubes on a 0/1 mask, cut down to the mask's box to save memory.
+    Vertices in voxel units of the whole volume (z, y, x); each one sits exactly
+    halfway along the voxel edge it crosses. Pieces smaller than min_piece_vox
+    voxels are dropped (they would print as loose crumbs)."""
+    if not mask.any():
+        return None
+    box = []
+    for ax in range(3):
+        nz = np.flatnonzero(mask.any(axis=tuple(a for a in range(3) if a != ax)))
+        box.append((int(nz[0]), int(nz[-1]) + 1))
+    sub = mask[box[0][0]:box[0][1], box[1][0]:box[1][1], box[2][0]:box[2][1]]
+    verts, faces, _n, _v = measure.marching_cubes(np.pad(sub.astype(np.float32), 1), level=0.5)
+    verts += np.array([b[0] for b in box], float) - 1.0
+    mesh = trimesh.Trimesh(verts, faces, process=False)
+    parts = mesh.split(only_watertight=False)
+    with np.errstate(invalid="ignore", divide="ignore"):     # flat slivers have no volume
+        keep = [p for p in parts if abs(p.volume) >= min_piece_vox] or parts
+    mesh = trimesh.util.concatenate(keep) if len(keep) > 1 else keep[0]
+    return np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64)
+
+
+def sinc_weights(n_iter: int, passband: float) -> np.ndarray:
+    """Weights of the windowed-sinc smoothing filter (Taubin, Zhang and Golub 1996,
+    the one VTK and 3D Slicer use): a Chebyshev series in the mesh Laplacian that
+    removes bumps smaller than the pass band while leaving the overall shape, and
+    so the size, alone. passband is in (0, 2]; smaller smooths more."""
+    n = int(n_iter)
+    window = 0.54 + 0.46 * np.cos(np.arange(n + 1) * np.pi / (n + 1))     # Hamming
+    theta = np.arccos(1.0 - 0.5 * passband)
+    i = np.arange(1, n + 1)
+    at_pb = np.cos(np.arange(n + 1) * theta)
+
+    def weights(shift):
+        c = np.empty(n + 1)
+        c[0] = window[0] * (theta + shift) / np.pi
+        c[1:] = window[1:] * 2.0 * np.sin(i * (theta + shift)) / (i * np.pi)
+        return c
+    shift = 0.0
+    for _ in range(100):          # Newton steps: let the pass band itself through at full strength
+        f = float(weights(shift) @ at_pb)
+        if abs(f - 1.0) < 1e-6:
+            break
+        df = (float(weights(shift + 1e-6) @ at_pb) - f) / 1e-6
+        if df == 0:
+            break
+        shift -= (f - 1.0) / df
+    c = weights(shift)
+    return c / c.sum()            # the whole model never drifts or changes scale
+
+
+def _signed_volume(pos, faces) -> float:
+    a, b, c = pos[faces[:, 0]], pos[faces[:, 1]], pos[faces[:, 2]]
+    return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum()) / 6.0
+
+
+def smooth_together(pieces, shape, n_iter: int = 30, passband: float = 0.01,
+                    keep_volume: bool = True):
+    """Smooth several touching surfaces as one.
+
+    pieces: [(vertices in voxel units, faces)] from _surface_in_voxels. Where two
+    parts touch, both surfaces have a vertex on the same voxel edge; those are made
+    one shared vertex, so the faces where the parts meet stay glued together.
+    The outside of the model, including the ring where a join reaches it, is
+    smoothed as one surface (so a rib runs straight into its cartilage instead of
+    each end rounding off on its own), and the hidden meeting faces are smoothed
+    among themselves. Afterwards the outside is pushed out along its normals by
+    the small amount the smoothing took, so the parts keep their size.
+    Returns the moved vertex arrays (voxel units), one per piece, and some stats."""
+    shape2 = np.array([2 * s + 6 for s in shape], np.int64)
+    keys = []
+    for v, _f in pieces:
+        k = np.rint((v + 1.0) * 2).astype(np.int64)        # halfway points become whole numbers
+        keys.append((k[:, 0] * shape2[1] + k[:, 1]) * shape2[2] + k[:, 2])
+    uniq, inv = np.unique(np.concatenate(keys), return_inverse=True)
+    n = len(uniq)
+    gids = np.split(inv.ravel(), np.cumsum([len(k) for k in keys])[:-1])
+    pos = np.zeros((n, 3))
+    count = np.zeros(n, np.int32)
+    for (v, _f), g in zip(pieces, gids):
+        pos[g] = v
+        count[np.unique(g)] += 1
+    shared = count >= 2
+    # every part's faces pointing outwards (marching cubes winds each part one way)
+    faces = []
+    for (_v, f), g in zip(pieces, gids):
+        F = g[f]
+        faces.append(F if _signed_volume(pos, F) >= 0 else F[:, ::-1])
+    vols0 = [_signed_volume(pos, F) for F in faces]      # each part's volume before smoothing
+    vol0 = sum(vols0)
+    e = np.sort(np.concatenate([F[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2) for F in faces]), axis=1)
+    e = np.unique(e[:, 0] * np.int64(n) + e[:, 1])
+    a, b = e // n, e % n
+    outer = ~shared
+    rim = np.zeros(n, bool)                  # shared vertices that touch the outside
+    rim[a[shared[a] & outer[b]]] = True
+    rim[b[shared[b] & outer[a]]] = True
+    sheet = outer | rim                      # the visible surface, rims included
+    stats = {"vertices": int(n), "shared": int(shared.sum()), "rim": int(rim.sum())}
+    if n_iter < 2:
+        return [pos[g] for g in gids], stats
+
+    i = np.concatenate([a, b])
+    j = np.concatenate([b, a])
+    ok = np.where(sheet[i], sheet[j], shared[j])   # outside uses outside neighbours; meeting faces their own
+    i, j = i[ok], j[ok]
+    deg = np.bincount(i, minlength=n).astype(float)
+    lap = sparse.csr_matrix((1.0 / deg[i], (i, j)), shape=(n, n))
+    alone = deg == 0
+    c = sinc_weights(n_iter, passband)
+    centre = pos.mean(0)
+    x0 = pos - centre
+
+    def umbrella(y):
+        d = lap @ y - y
+        d[alone] = 0.0
+        return d
+    t_prev, t_cur = x0, x0 + 0.5 * umbrella(x0)        # Chebyshev terms T0, T1
+    out = c[0] * t_prev + c[1] * t_cur
+    for k in range(2, n_iter + 1):
+        t_prev, t_cur = t_cur, 2.0 * t_cur - t_prev + umbrella(t_cur)
+        out += c[k] * t_cur
+    pos = out + centre
+
+    if keep_volume:
+        # each part gets back its own volume: its outside moves out along its
+        # normals; a rim vertex, on two parts, takes the average of both moves
+        visible = [F[~shared[F].all(axis=1)] for F in faces]
+        for _ in range(2):
+            move, hits = np.zeros((n, 3)), np.zeros(n)
+            for F, V0, vis in zip(faces, vols0, visible):
+                if len(vis) == 0 or V0 <= 0:
+                    continue
+                fn = np.cross(pos[vis[:, 1]] - pos[vis[:, 0]], pos[vis[:, 2]] - pos[vis[:, 0]])
+                area = 0.5 * float(np.linalg.norm(fn, axis=1).sum())
+                if area <= 0:
+                    continue
+                vn = np.zeros((n, 3))
+                for k in range(3):
+                    np.add.at(vn, vis[:, k], fn)
+                ln = np.linalg.norm(vn, axis=1)
+                on = sheet & (ln > 0)
+                step = float(np.clip((V0 - _signed_volume(pos, F)) / area, -0.5, 0.5))   # at most half a voxel
+                move[on] += step * vn[on] / ln[on, None]
+                hits[on] += 1
+            got = hits > 0
+            pos[got] += move[got] / hits[got, None]
+    vol1 = sum(_signed_volume(pos, F) for F in faces)
+    stats["volume_kept"] = round(vol1 / vol0, 4) if vol0 > 0 else None
+    return [pos[g] for g in gids], stats
+
+
+def joined_meshes(masks: dict, spacing, smooth_iters: int = 15, min_piece_ml: dict | None = None,
+                  origin_mm=(0.0, 0.0, 0.0), passband: float | None = None) -> dict:
+    """Surfaces for touching parts, e.g. {"bone": ..., "cartilage": ...}: they share
+    the faces where they meet and are smoothed together, so a rib and its cartilage
+    (or a vertebra and its disc) meet flush, with no rounded ends, groove, gap or
+    overlap, and a two-colour print fits together. Output in millimetres,
+    x/y/z = L/P/S; a part with nothing in it comes back as None."""
+    spacing = tuple(float(s) for s in spacing)
+    vox_ml = float(np.prod(spacing)) / 1000.0
+    min_piece_ml = {} if min_piece_ml is None else min_piece_ml
+    out = {name: None for name in masks}
+    names, pieces = [], []
+    for name, mask in masks.items():
+        if mask is None or not mask.any():
+            continue
+        piece = _surface_in_voxels(mask, min_piece_ml.get(name, 0.1) / vox_ml)
+        if piece is not None:
+            names.append(name)
+            pieces.append(piece)
+    if not pieces:
+        return out
+    if passband is None:          # coarser voxels (quick preview, thick slices) need a wider band
+        passband = 0.005 if float(np.mean(spacing)) < 1.2 else 0.01
+    shape = next(iter(m for m in masks.values() if m is not None)).shape
+    moved, _stats = smooth_together(pieces, shape, 2 * int(smooth_iters), passband)
+    for name, v, (_v0, f) in zip(names, moved, pieces):
+        mm = v * np.array(spacing)
+        mm = mm[:, ::-1] + np.array(origin_mm, float)       # (z,y,x) -> (x,y,z)
+        mesh = trimesh.Trimesh(mm, f[:, ::-1], process=False)
+        mesh.fix_normals()
+        out[name] = mesh
+    return out
+
+
+def mesh_report(mesh: trimesh.Trimesh) -> dict:
+    ext = mesh.bounding_box.extents
+    return {
+        "triangles": int(len(mesh.faces)),
+        "watertight": bool(mesh.is_watertight),
+        "volume_ml": round(abs(mesh.volume) / 1000.0, 1) if mesh.is_watertight else None,
+        "size_mm": [round(float(e), 1) for e in ext],
+        "pieces": int(len(mesh.split(only_watertight=False))),
+    }
+
+
+def place_for_printing(meshes: dict, scale: float = 1.0) -> dict:
+    """Scale every part together and move them as one so the lowest point sits on
+    the print bed (z=0), centred on x/y. Parts keep their positions relative to
+    each other, so a two-colour print lines up in the slicer."""
+    live = {k: m.copy() for k, m in meshes.items() if m is not None}
+    if not live:
+        return {}
+    for m in live.values():
+        m.apply_scale(scale)
+    allv = np.vstack([m.vertices for m in live.values()])
+    lo, hi = allv.min(0), allv.max(0)
+    shift = np.array([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]])
+    for m in live.values():
+        m.apply_translation(shift)
+    return live

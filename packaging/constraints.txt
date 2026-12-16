@@ -1,0 +1,13 @@
+# Exact library versions the downloads are built and tested with (December 2026).
+# Change them on purpose, then check the self-test still passes on all three systems.
+numpy==2.5.5
+scipy==1.18.1
+scikit-image==0.26.0
+SimpleITK==2.5.8
+pydicom==3.0.2
+trimesh==5.2.4
+fast-simplification==0.2.0
+pywebview==6.2.1
+pillow==13.0.0
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11

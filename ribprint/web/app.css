@@ -1,0 +1,127 @@
+:root { color-scheme:light; --bg:#16181d; --panel:#f6f4ef; --ink:#202329; --muted:#6b7078; --line:#dad6cc; --accent:#2f5d8a;
+  --accent-hover:#274e74; --field:#fff; --btn:#fff; --btn-hover:#efece5; --on:#e8eef5; --label:#3a3e45; --card:#fff;
+  --err:#b3261e; --brand:#d13a3f; --track:#e7ebf0; --spin:#d5dde7;
+  --note-bg:#fff4ce; --note-ink:#3b2f00; --note-line:#e0c060; }
+/* dark look (dark blue-grey): app.js sets data-theme from the saved choice, or from the computer's setting */
+:root[data-theme=dark] { color-scheme:dark; --bg:#121821; --panel:#1e2633; --ink:#e3e8f0; --muted:#94a0b3; --line:#334055; --accent:#4a7fb5;
+  --accent-hover:#5b90c6; --field:#151c27; --btn:#283243; --btn-hover:#323e52; --on:#2b4466; --label:#c3cad6; --card:#222b39;
+  --err:#ff8a80; --brand:#e5484d; --track:#334055; --spin:#3d4b62;
+  --note-bg:#3a3214; --note-ink:#f6e7b0; --note-line:#8a7430; }
+* { box-sizing: border-box; }
+html, body { margin:0; height:100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size:14px; color:var(--ink); background:var(--bg); }
+body { display:grid; grid-template-rows: auto 1fr auto; grid-template-columns: minmax(0, 1fr); height:100vh; }
+header { display:flex; align-items:center; gap:8px; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.brand { font-size:16px; margin-right:6px; display:inline-flex; align-items:center; gap:7px; color:var(--brand); letter-spacing:.2px; }
+.brand img { display:block; }
+#folderPath { flex:1; min-width:180px; padding:6px 8px; border:1px solid var(--line); border-radius:7px; font:inherit; background:var(--field); color:var(--ink); }
+select { font:inherit; padding:5px; border-radius:7px; border:1px solid var(--line); background:var(--field); color:var(--ink); }
+.muted { color:var(--muted); font-size:12px; }
+button { font:inherit; border:1px solid var(--line); background:var(--btn); color:var(--ink); border-radius:7px; padding:6px 10px; cursor:pointer; }
+button:hover:not(:disabled) { background:var(--btn-hover); }
+button:disabled { opacity:.45; cursor:default; }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+button.primary:hover:not(:disabled) { background:var(--accent-hover); }
+button.wide { width:100%; margin-top:6px; }
+main { display:grid; grid-template-columns: 290px 1fr; min-height:0; }
+aside { background:var(--panel); overflow:auto; padding:6px 14px 14px; border-right:1px solid var(--line); }
+aside section { border-bottom:1px solid var(--line); padding:8px 0 10px; }
+aside h2 { font-size:14px; margin:6px 0 8px; }
+.sl { display:block; font-size:12.5px; margin:8px 0 2px; color:var(--label); }
+.sl input[type=range] { width:100%; display:block; margin-top:3px; }
+.sl input:not([type]) { width:100%; padding:5px 7px; border:1px solid var(--line); border-radius:6px; font:inherit; margin-top:3px; background:var(--field); color:var(--ink); }
+.ck { display:block; font-size:12.5px; margin:6px 0; }
+.hint { font-size:11.5px; color:var(--muted); margin:6px 0 0; line-height:1.35; }
+.tools, .labels { display:grid; grid-template-columns: 1fr 1fr; gap:5px; margin-bottom:6px; }
+.tools button.on, .labels button.on { outline:2px solid var(--accent); background:var(--on); }
+.labels i, #legend i { display:inline-block; width:11px; height:11px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+.row2 { display:flex; gap:6px; margin-top:6px; }
+.row2 button { flex:1; }
+#views { position:relative; display:grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap:4px; padding:4px; min-height:0; }
+.view { position:relative; background:#000; border-radius:6px; overflow:hidden; min-height:0; }
+.view canvas { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+.view .vt { position:absolute; left:8px; top:6px; z-index:2; color:#e8e8e8; font-size:12px; text-shadow:0 1px 2px #000; pointer-events:none; right:8px; }
+.view .vt span { color:#aaa; margin-left:6px; }
+.vbtn { float:right; pointer-events:auto; }
+.vbtn button { font-size:11px; padding:2px 6px; background:rgba(255,255,255,.85); }
+footer { background:var(--panel); border-top:1px solid var(--line); padding:6px 12px; display:flex; gap:16px; align-items:center; }
+#legend { font-size:12px; white-space:nowrap; }
+#legend label { margin-left:10px; }
+#log { font-size:12px; color:var(--label); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+#log.err { color:var(--err); }
+#dialog { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:10; }
+#dialog[hidden] { display:none; }
+#dialog .box { background:var(--card); color:var(--ink); border-radius:10px; padding:16px; width:min(520px, 92vw); }
+#dialog input { width:100%; padding:7px; border:1px solid var(--line); border-radius:6px; font:inherit; background:var(--field); color:var(--ink); }
+body.busy .view canvas { cursor:progress; }
+.view[data-axis] canvas { cursor:crosshair; }
+button.nudge:not(:disabled) { outline:2px solid var(--accent); background:var(--on); }
+/* the "working on it" box over the views */
+#work { position:absolute; inset:0; z-index:5; display:flex; align-items:center; justify-content:center; background:rgba(10,12,16,.6); }
+#work[hidden] { display:none; }
+/* finding tissues: the box sits over the empty 3D view so the slices can be watched */
+#work.live { background:transparent; align-items:flex-end; justify-content:flex-end; padding:10px; pointer-events:none; }
+#work.live .card { pointer-events:auto; width:min(400px, calc(50% - 16px)); }
+#work .card { background:var(--card); color:var(--ink); border-radius:12px; padding:18px 20px 14px; width:min(460px, 92%); box-shadow:0 10px 34px rgba(0,0,0,.4); }
+#work .wtop { display:flex; align-items:center; gap:10px; font-size:17px; }
+#work .spin { width:20px; height:20px; border-radius:50%; border:3px solid var(--spin); border-top-color:var(--accent); animation:spin .9s linear infinite; flex:none; }
+@keyframes spin { to { transform:rotate(360deg); } }
+#work .bar { position:relative; height:12px; background:var(--track); border-radius:7px; overflow:hidden; margin:14px 0 10px; }
+#work .bar i { position:absolute; left:0; top:0; bottom:0; width:0; background:var(--accent); border-radius:7px; transition:width .5s ease; }
+#work .bar.unknown i { width:35%; animation:slide 1.3s ease-in-out infinite; transition:none; }
+@keyframes slide { from { left:-35%; } to { left:100%; } }
+#work p { margin:6px 0; line-height:1.4; }
+#work p:empty { display:none; }
+#workStep { font-size:14.5px; }
+#work .muted { font-size:12.5px; }
+#work .wbtn { display:flex; justify-content:flex-end; margin-top:12px; }
+#work .wbtn button[hidden] { display:none; }
+#work.err .spin, #work.err .bar { display:none; }
+#work.err #workTitle { color:var(--err); }
+#work.err #workStep { white-space:pre-wrap; word-break:break-word; max-height:40vh; overflow:auto; }
+#notice { position:absolute; left:10px; right:10px; top:10px; z-index:4; display:flex; gap:12px; align-items:flex-start;
+  background:var(--note-bg); color:var(--note-ink); border:1px solid var(--note-line); border-radius:8px; padding:10px 12px; font-size:13.5px; line-height:1.45;
+  box-shadow:0 4px 16px rgba(0,0,0,.3); }
+#notice[hidden] { display:none; }
+#notice #noticeText { flex:1; }
+#notice #noticeText p { margin:0 0 6px; }
+#notice #noticeText p:last-child { margin-bottom:0; }
+#notice button { flex:none; }
+.vbtn button.cut { margin-right:8px; }
+.vbtn button.cut.on { background:#E03131; color:#fff; border-color:#E03131; }
+#btnTheme { font-size:13px; }
+/* the little buttons over the 3D view stay light: they sit on the black view in both looks */
+.vbtn button { color:#202329; }
+.vbtn button:not(.on):hover:not(:disabled) { background:#fff; }
+
+#c3dLoop { pointer-events:none; z-index:1; }
+#v3d.lasso #c3d { cursor:crosshair; }
+.vbtn select { font-size:11px; padding:1px 4px; margin-right:8px; color:#202329; background:rgba(255,255,255,.85); }
+
+/* ---------- two pages: "Scan" (slices and settings) and "3D model" (the model fills the window) ---------- */
+.pages { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; margin-right:6px; }
+.pages button { border:0; border-radius:0; padding:6px 12px; }
+.pages button + button { border-left:1px solid var(--line); }
+.pages button.on { background:var(--accent); color:#fff; }
+#viewHead, .viewOnly { display:none; }
+#views { transition:none; }
+body.page-view main { grid-template-columns:minmax(0, 1fr); position:relative; }
+body.page-view #views { grid-template-columns:minmax(0, 1fr); grid-template-rows:minmax(0, 1fr); padding:0; }
+body.page-view .view[data-axis] { display:none; }
+body.page-view #v3d { border-radius:0; }
+body.page-view #btnFull, body.page-view #legend label { display:none; }
+/* the side panel becomes a small card floating over the model, with only what works on the 3D model */
+body.page-view aside { position:absolute; right:12px; top:44px; z-index:3; width:270px; max-height:calc(100% - 56px);
+  border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 28px rgba(0,0,0,.45); padding:8px 12px 10px; }
+body.page-view #secFind, body.page-view #secRange, body.page-view .sliceOnly, body.page-view #btnAnon { display:none; }
+body.page-view #secExport { border-bottom:0; }
+body.page-view .viewOnly { display:block; }
+body.page-view #viewHead { display:flex; gap:6px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+body.page-view #viewHead button { flex:1; white-space:nowrap; }
+body.page-view aside.folded { width:auto; padding:8px; }
+body.page-view aside.folded section { display:none; }
+body.page-view aside.folded #viewHead { border-bottom:0; padding-bottom:0; }
+/* keep the buttons over the model clear of the floating card */
+body.page-view #v3d .vt { right:296px; }
+body.page-view #v3d.folded-card .vt { right:8px; }
+body.page-view #v3d .vt { font-size:13px; top:8px; }
+body.page-view .vbtn button, body.page-view .vbtn select { font-size:12.5px; padding:4px 9px; }

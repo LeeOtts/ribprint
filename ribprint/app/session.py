@@ -1,0 +1,704 @@
+"""Everything the desktop app does to one open scan: load, find tissues, show
+slices, hand edits (paint, erase, delete a blob, undo), 3D preview and export.
+
+Labels: 0 nothing, 1 bone, 2 cartilage, 3 spinal disc, 4 calcium.
+Hand edits live in their own layer (255 = no edit), so re-running the automatic
+step with new settings keeps everything painted by hand.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+import traceback
+import weakref
+from dataclasses import asdict, fields
+
+import numpy as np
+from scipy import ndimage as ndi
+
+from .. import mesh as meshlib
+from .. import pieces as pieceslib, scan_io, segment as seg, threemf, viewer
+
+NAMES = {0: "nothing", 1: "bone", 2: "cartilage", 3: "disc", 4: "calcium"}
+NO_EDIT = 255
+THREEMF_NAME = "print_model.3mf"   # one file, bone / cartilage / calcium as separate coloured parts
+WINDOWS = {"soft": (50.0, 450.0), "bone": (400.0, 1800.0)}   # (level, width) in HU
+UNDO_LIMIT = 40
+# asking "delete all of it?" first for pieces bigger than this (ml)
+BIG_PIECE_ML = {"spine": 0.0, "bone": 60.0, "cartilage": 40.0, "disc": 40.0, "calcium": 40.0}
+
+
+class Busy(Exception):
+    pass
+
+
+class Stopped(Exception):
+    """Raised inside a job when the user presses Stop."""
+
+
+class Session:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.scan = None
+        self.folder = ""
+        self.source_file = ""     # set when the scan came from one .nrrd/.nii.gz/.mha file
+        self.auto = None          # uint8 labels from the automatic step
+        self.edits = None         # uint8 hand edits, NO_EDIT where untouched
+        self.undo_stack = []
+        self.settings = seg.Settings()
+        self.z_range = None       # (lo, hi) slice indices kept for preview/export
+        self.range_by_hand = False  # True once the user has moved the height sliders
+        self.extra = {}           # results of the automatic step (repairs, loose pieces...)
+        self.pieces = None        # pieceslib.Pieces: the model split into separate bones
+        self.pieces_gen = 0       # goes up whenever the split has to be worked out again
+        self.preview_info = {}    # piece names and sizes for the 3D preview's clicks
+        self.chest = None         # (first, last+1) slice of the rib cage, from the automatic step
+        self.last_undone_piece = 0
+        self._screen = None       # where the 3D preview draws the voxels (for the lasso)
+        self.live = None          # while finding tissues: what's been found so far, {label: weakref to mask}
+        self._stop = threading.Event()
+        self.job = self._new_job("", False)
+        self.job["busy"] = False
+
+    # ---------- background jobs ----------
+    @staticmethod
+    def _new_job(task, can_stop):
+        # progress: [share done 0..1 or None, what is happening now]
+        return {"busy": True, "task": task, "log": [], "error": "", "started": time.time(),
+                "done_at": 0.0, "progress": [None, ""], "can_stop": can_stop,
+                "stopping": False, "stopped": False, "live": 0}
+
+    def _run(self, task, fn, can_stop=False):
+        with self.lock:
+            if self.job["busy"]:
+                raise Busy("Still working on: " + self.job["task"])
+            self._stop.clear()
+            self.job = self._new_job(task, can_stop)
+
+        def work():
+            try:
+                fn()
+            except Stopped:
+                self.job["stopped"] = True
+                self.log("Stopped.")
+            except Exception as e:  # report to the app instead of crashing
+                self.job["error"] = f"{type(e).__name__}: {e}"
+                self.job["log"].append(traceback.format_exc())
+            finally:
+                self.job["busy"] = False
+                self.job["done_at"] = time.time()
+        threading.Thread(target=work, daemon=True).start()
+
+    def log(self, msg):
+        self.job["log"].append(str(msg))
+
+    def progress(self, done, text=None):
+        """Report how far the current job is (done: 0..1, or None if unknown). Stops
+        the job here if the user pressed Stop."""
+        if self._stop.is_set():
+            raise Stopped()
+        self.job["progress"] = [None if done is None else float(done),
+                                self.job["progress"][1] if text is None else str(text)]
+
+    def stop(self):
+        """Ask the running job to stop at its next step. Returns False if there is
+        nothing that can be stopped."""
+        with self.lock:
+            if not (self.job["busy"] and self.job["can_stop"]):
+                return False
+            self._stop.set()
+            self.job["stopping"] = True
+            return True
+
+    def status(self):
+        j = dict(self.job)
+        j["log"] = j["log"][-30:]
+        j["elapsed"] = round((time.time() if j["busy"] else j["done_at"]) - j["started"], 1)
+        j["has_scan"] = self.scan is not None
+        j["has_labels"] = self.auto is not None
+        return j
+
+    # ---------- opening ----------
+    def list_series(self, folder):
+        return scan_io.list_series(folder)
+
+    def open(self, folder, series_uid=None):
+        def work():
+            self.log("Reading scan…")
+            self.progress(0.0, "Reading the scan files")
+            scan = scan_io.load_scan(folder, series_uid, progress=lambda f: self.progress(0.9 * f))
+            self.progress(0.95, "Getting the slices ready")
+            with self.lock:
+                self.scan, self.folder = scan, folder
+                if series_uid and series_uid.startswith(scan_io.FILE_PREFIX):
+                    self.source_file = series_uid[len(scan_io.FILE_PREFIX):]
+                else:
+                    self.source_file = folder if scan_io.is_volume_file(folder) else ""
+                self.auto = None
+                self._screen = None
+                self.edits = np.full(scan.hu.shape, NO_EDIT, np.uint8)
+                self.undo_stack = []
+                self._pieces_changed()
+                self.z_range = (0, scan.hu.shape[0])
+                self.range_by_hand = False
+                self.extra = {}
+            self.log(f"Loaded {scan.modality} scan: {scan.hu.shape[0]} slices, "
+                     f"{scan.shape_mm[2]:.0f} x {scan.shape_mm[1]:.0f} x {scan.shape_mm[0]:.0f} mm")
+            if scan.phi_found:
+                self.log(f"Patient details found ({len(scan.phi_found)} fields). They stay out of every file this app writes.")
+        self._run("opening the scan", work, can_stop=True)
+
+    def info(self):
+        s = self.scan
+        if s is None:
+            return {"open": False}
+        return {"open": True, "folder": os.path.basename(os.path.normpath(self.folder)),
+                "shape": list(s.hu.shape), "spacing": list(s.spacing), "modality": s.modality,
+                "description": s.description, "phi_fields": len(s.phi_found),
+                "z_range": list(self.z_range), "settings": asdict(self.settings),
+                "edits": int((self.edits != NO_EDIT).sum()) if self.edits is not None else 0,
+                "extra": self.extra}
+
+    # ---------- automatic step ----------
+    def find_tissues(self, settings: dict):
+        if self.scan is None:
+            raise ValueError("Open a scan first")
+        known = {f.name for f in fields(seg.Settings)}
+        st = seg.Settings(**{k: v for k, v in settings.items() if k in known})
+
+        def peek(**masks):
+            # For show only: what's been found so far, drawn on the slices while the
+            # search goes on. Weak references, so a mask the search has finished with
+            # is freed at once instead of being kept for the view.
+            self.live = {k: weakref.ref(masks[n]) for k, n in
+                         ((1, "bone"), (2, "cartilage"), (3, "discs"), (4, "calcium")) if n in masks}
+            self.job["live"] += 1
+
+        def work():
+            scan = self.scan
+            self.log("Finding bone, cartilage, discs and calcium… (a minute or two on a full scan)")
+            self.live = {}
+            try:
+                self._find(scan, st, peek)
+            finally:
+                self.live = None    # stopped or failed: the slices go back to the last real result
+        self._run("finding tissues", work, can_stop=True)
+
+    def _find(self, scan, st, peek):
+        m = seg.segment(scan.hu, scan.spacing, st, log=self.log, progress=self.progress,
+                        description=scan.description, peek=peek)
+        self.progress(0.99, "Putting the results together")
+        lab = np.zeros(scan.hu.shape, np.uint8)
+        lab[m["bone"]] = 1
+        lab[m["cartilage"]] = 2
+        lab[m["discs"]] = 3
+        lab[m["calcium"]] = 4
+        with self.lock:
+            self.auto, self.settings = lab, st
+            self.live = None    # the finished result takes over from the preview in one step
+            self._pieces_changed()
+            self.extra = {
+                "discs": int(ndi.label(m["discs"])[1]),
+                "calcium_spots": int(ndi.label(m["calcium"])[1]),
+                "gaps_repaired": {k: len(v) for k, v in m["repairs"].items()},
+                "loose_cartilage": m["loose_cartilage"][:20],
+                "left_out": m["left_out"],
+                "warnings": m["warnings"],
+            }
+            # a whole-body scan starts as just the chest (the height sliders can take in more)
+            n = scan.hu.shape[0]
+            lo, hi = m["chest_range"]
+            self.chest = (int(lo), int(hi))
+            if not self.range_by_hand and (lo, hi) != (0, n) and hi - lo >= 2:
+                self.z_range = (int(lo), int(hi))
+                self.extra["chest_only"] = True
+                sz = scan.spacing[0]
+                self.log(f"Keeping the chest: {lo * sz:.0f}-{hi * sz:.0f} mm of the scan's {n * sz:.0f} mm. "
+                         "Drag 'Keep this height' to take in more.")
+        self.log("Done. Check the slices, touch up anything that's off, then preview in 3D.")
+
+    def labels(self):
+        if self.auto is None:
+            return None
+        return np.where(self.edits != NO_EDIT, self.edits, self.auto)
+
+    # ---------- slices ----------
+    def slice_bytes(self, axis: str, i: int, window: str = "soft") -> bytes:
+        """Header: uint16 width, uint16 height, float32 mm per row, float32 mm per
+        column, then grey pixels, then label pixels (one byte each)."""
+        s = self.scan
+        if s is None:
+            raise ValueError("No scan open")
+        hu = s.hu
+        live = self.live
+        if live is not None:
+            # still searching: what's been found so far, with hand edits on top as in labels()
+            img, _, row_mm, col_mm = _cut(hu, None, axis, i, s.spacing)
+            lb = np.zeros(img.shape, np.uint8)
+            for k, ref in sorted(live.items()):
+                m = ref()
+                if m is not None:        # None: the search has just replaced it
+                    lb[_cut(m, None, axis, i, s.spacing)[0]] = k
+            if self.edits is not None:
+                e = _cut(self.edits, None, axis, i, s.spacing)[0]
+                lb = np.where(e != NO_EDIT, e, lb)
+        else:
+            img, lb, row_mm, col_mm = _cut(hu, self.labels(), axis, i, s.spacing)
+        lvl, wid = WINDOWS.get(window, WINDOWS["soft"])
+        g = np.clip((img - (lvl - wid / 2)) / wid * 255, 0, 255).astype(np.uint8)
+        if lb is None:
+            lb = np.zeros_like(g)
+        h, w = g.shape
+        head = np.array([w, h], np.uint16).tobytes() + np.array([row_mm, col_mm], np.float32).tobytes()
+        return head + g.tobytes() + lb.astype(np.uint8).tobytes()
+
+    # ---------- hand edits ----------
+    def paint(self, axis, i, points, radius_mm, label, depth=1):
+        """points: [[col, row], ...] in the displayed slice. label 0 erases."""
+        s = self.scan
+        if s is None or self.auto is None:
+            raise ValueError("Find tissues first")
+        idx = _brush_indices(s.hu.shape, s.spacing, axis, int(i), points, float(radius_mm), int(depth))
+        if idx.size == 0:
+            return 0
+        with self.lock:
+            flat = self.edits.reshape(-1)
+            # painting tissue in can join pieces or add new ones, so the split into
+            # separate bones is worked out again; erasing only takes voxels away
+            self.undo_stack.append((idx, flat[idx].copy(), {"resplit": int(label) != 0}))
+            del self.undo_stack[:-UNDO_LIMIT]
+            flat[idx] = int(label)
+            if int(label) != 0:
+                self._pieces_changed()
+        return int(idx.size)
+
+    def _pieces_changed(self):
+        self.pieces = None
+        self.pieces_gen += 1
+
+    def ensure_pieces(self, progress=None):
+        """The model split into separate bones (spine, each rib, breastbone...) and
+        the connected pieces of cartilage, discs and calcium. Worked out once and
+        kept until tissue is painted in or found again."""
+        with self.lock:
+            if self.pieces is None:
+                lab = self.labels()
+                if lab is None:
+                    raise ValueError("Find tissues first")
+                self.pieces = pieceslib.split_all(lab, self.scan.spacing, progress, self.chest)
+            return self.pieces
+
+    def delete_blob(self, axis, i, col, row, force=False):
+        """Delete the bone (or piece of cartilage, disc or calcium) under a click
+        on a slice: one rib, the breastbone, the spine... not everything joined to it."""
+        s = self.scan
+        lab = self.labels()
+        if lab is None:
+            raise ValueError("Find tissues first")
+        z, y, x = _to_voxel(s.hu.shape, axis, int(i), int(col), int(row))
+        if int(lab[z, y, x]) == 0:
+            return {"deleted": 0, "message": "Nothing there to delete"}
+        pc = self.ensure_pieces()
+        pid = pc.at(z, y, x) if pc is not None else 0
+        if pid == 0:
+            return {"deleted": 0, "message": "Nothing there to delete"}
+        return self.delete_piece(pid, self.pieces_gen, force)
+
+    def delete_piece(self, pid, gen=None, force=False):
+        """Delete piece number pid (as given out with the 3D preview or by a click
+        on a slice). gen must match, or the numbers are out of date."""
+        with self.lock:
+            pc = self.pieces
+            if pc is None or (gen is not None and int(gen) != self.pieces_gen):
+                return {"deleted": 0, "stale": True,
+                        "message": "The 3D model is out of date. Press “Update 3D preview”, then click again."}
+            pid = int(pid)
+            if not 0 < pid < len(pc.names):
+                return {"deleted": 0, "message": "Nothing there to delete"}
+            name, ml = pc.names[pid], float(pc.ml[pid])
+            if ml > BIG_PIECE_ML.get(name, 25.0) and not force:
+                return {"needs_confirm": True, "ml": round(ml, 1), "label": name, "piece": pid}
+            idx = pc.voxels(pid, self.scan.hu.shape)
+            lab = self.labels().reshape(-1)
+            idx = idx[lab[idx] != 0]
+            if idx.size == 0:
+                return {"deleted": 0, "message": "That piece is already deleted"}
+            flat = self.edits.reshape(-1)
+            self.undo_stack.append((idx, flat[idx].copy(), {"piece": pid}))
+            del self.undo_stack[:-UNDO_LIMIT]
+            flat[idx] = 0
+        return {"deleted": int(idx.size), "ml": round(ml, 2), "label": name, "piece": pid,
+                "gen": self.pieces_gen}
+
+    def undo(self):
+        with self.lock:
+            self.last_undone_piece = 0
+            if not self.undo_stack:
+                return False
+            idx, prev, meta = self.undo_stack.pop()
+            self.edits.reshape(-1)[idx] = prev
+            if meta.get("resplit"):
+                self._pieces_changed()
+            self.last_undone_piece = int(meta.get("piece", 0))
+        return True
+
+    def clear_edits(self):
+        with self.lock:
+            if self.edits is not None:
+                self.edits[:] = NO_EDIT
+            self.undo_stack = []
+            self._pieces_changed()
+
+    def set_range(self, lo, hi):
+        n = self.scan.hu.shape[0]
+        lo, hi = max(0, int(lo)), min(n, int(hi))
+        if hi - lo < 2:
+            raise ValueError("Keep at least two slices")
+        self.z_range = (lo, hi)
+        self.range_by_hand = True
+
+    # ---------- meshes ----------
+    def _masks(self, coarse=False):
+        lab = self.labels()
+        if lab is None:
+            raise ValueError("Find tissues first")
+        lo, hi = self.z_range
+        lab = lab[lo:hi]
+        sp = tuple(self.scan.spacing)
+        if coarse and lab.size > 25_000_000:
+            # quick preview: halve the resolution (keeping thin parts by taking the max)
+            lab = _halve(lab)
+            sp = tuple(2 * v for v in sp)
+        return {
+            "bone": lab == 1,
+            "cartilage": (lab == 2) | (lab == 3),
+            "calcium": lab == 4,
+        }, sp
+
+    def _meshes(self, coarse, smooth=15, share=(0.0, 0.8)):
+        """Surfaces for bone, cartilage (with discs) and calcium. Bone and cartilage
+        are made together so they meet flush. Reports progress from share[0] to
+        share[1] of the job."""
+        masks, sp = self._masks(coarse)
+        a, b = share
+        self.progress(a, "Making the bone and cartilage surfaces")
+        parts = meshlib.joined_meshes({"bone": masks["bone"], "cartilage": masks["cartilage"]}, sp, smooth,
+                                      min_piece_ml={"bone": 0.1, "cartilage": 0.03})
+        self.progress(a + 0.95 * (b - a), "Making the calcium surface")
+        parts["calcium"] = meshlib.mask_to_mesh(masks["calcium"], sp, min(smooth, 5), min_piece_ml=0.0)
+        return parts
+
+    def preview(self, done):
+        def work():
+            self.log("Building the 3D preview…")
+            raw = self._meshes(coarse=True, share=(0.0, 0.8))
+            placed = meshlib.place_for_printing(raw)
+            self.progress(0.82, "Telling the separate bones apart")
+            pc = self.ensure_pieces(lambda t: self.progress(0.82, t))
+            gen = self.pieces_gen
+            self.progress(0.9, "Simplifying the model for the screen")
+            face_ids = self._face_pieces(raw, placed, pc)
+            parts, _ = viewer.parts_payload(placed, {"bone": 150_000, "cartilage": 60_000, "calcium": None},
+                                            face_ids=face_ids)
+            self.preview_info = {"gen": gen, "names": pc.names if pc else [],
+                                 "ml": [round(float(v), 2) for v in pc.ml] if pc else []}
+            self._screen = self._screen_map(raw, placed)
+            done(parts)
+            self.log("3D preview ready.")
+        self._run("building the 3D preview", work, can_stop=True)
+
+    def _face_pieces(self, raw, placed, pc):
+        """A function giving the piece number under each triangle of a preview
+        part, so a click on the 3D model can say which bone it hit."""
+        if pc is None:
+            return None
+        lab = self.labels()
+        lo = self.z_range[0]
+        cut = lab[lo:self.z_range[1]]
+        f = 2 if cut.size > 25_000_000 else 1          # the quick preview halves big scans (see _masks)
+        sp = np.array(self.scan.spacing, float) * f
+        some = next(k for k in placed)
+        shift = placed[some].vertices[0] - raw[some].vertices[0]
+        allowed = {"bone": (1,), "cartilage": (2, 3), "calcium": (4,)}
+
+        def ids(name, mesh):
+            c = np.asarray(mesh.triangles_center) - shift            # mm, x/y/z
+            v = c[:, ::-1] / sp                                     # voxels of the preview, z/y/x
+            full = v * f + (0.5 if f == 2 else 0.0)
+            full[:, 0] += lo
+            return pc.lookup(full, lab, allowed.get(name, (1, 2, 3, 4)), reach=2 + f)
+        return ids
+
+    def _screen_map(self, raw, placed):
+        """How to put a voxel where the 3D preview draws it: (offset, shift) so that
+        the preview's mm (x, y, z) = ((z, y, x) voxel - offset) * spacing, reversed, + shift.
+        Same mapping as _face_pieces, the other way round."""
+        some = next((k for k in placed if len(placed[k].vertices)), None)
+        if some is None:
+            return None
+        lo, hi = self.z_range
+        f = 2 if self.labels()[lo:hi].size > 25_000_000 else 1
+        off = np.array([lo, 0.0, 0.0]) + (0.5 if f == 2 else 0.0)
+        shift = np.asarray(placed[some].vertices[0] - raw[some].vertices[0], float)
+        return off, shift
+
+    def _in_loop(self, idx, mvp, loop):
+        """Which of the voxels idx (flat) the 3D preview draws inside the loop (a list
+        of [x, y] screen points from -1 to 1, as the camera mvp, 16 numbers column by
+        column, sees them). Front to back: everything along the line of sight counts."""
+        from skimage.measure import points_in_poly
+        off, shift = self._screen
+        zyx = np.stack(np.unravel_index(idx, self.scan.hu.shape), 1).astype(np.float32)
+        mm = ((zyx - off) * np.asarray(self.scan.spacing, np.float32))[:, ::-1] + shift
+        m = np.asarray(mvp, np.float64).reshape(4, 4).T          # column-major -> rows
+        clip = mm @ m[:3, :3].T + m[:3, 3]
+        w = mm @ m[3, :3] + m[3, 3]
+        front = w > 1e-6
+        ndc = clip[:, :2] / np.where(front, w, 1.0)[:, None]
+        loop = np.asarray(loop, float)
+        ok = front & (ndc[:, 0] >= loop[:, 0].min()) & (ndc[:, 0] <= loop[:, 0].max()) \
+            & (ndc[:, 1] >= loop[:, 1].min()) & (ndc[:, 1] <= loop[:, 1].max())
+        sel = np.nonzero(ok)[0]
+        if sel.size:
+            ok[sel] = points_in_poly(ndc[sel], loop)
+        return ok
+
+    def lasso(self, mvp, loop, labels, apply=False):
+        """Delete everything of the given labels (1 bone, 2 cartilage, 3 disc, 4 calcium)
+        that the 3D preview shows inside a loop drawn on it, front to back. apply=False
+        only says how much that would be. One step to undo."""
+        with self.lock:
+            lab = self.labels()
+            if lab is None:
+                raise ValueError("Find tissues first")
+            if getattr(self, "_screen", None) is None:
+                raise ValueError("Build the 3D preview first")
+            if len(mvp) != 16 or len(loop) < 3:
+                raise ValueError("Draw a loop around what to remove")
+            want = [int(v) for v in labels if int(v) in NAMES and int(v) != 0]
+            lo, hi = self.z_range
+            sub = np.isin(lab[lo:hi], want)
+            idx = np.flatnonzero(sub) + lo * lab.shape[1] * lab.shape[2]
+            del sub
+            if idx.size:
+                idx = idx[self._in_loop(idx, mvp, loop)]
+            ml = float(idx.size * np.prod(self.scan.spacing) / 1000.0)
+            if not apply or idx.size == 0:
+                return {"voxels": int(idx.size), "ml": round(ml, 2), "deleted": 0}
+            flat = self.edits.reshape(-1)
+            self.undo_stack.append((idx, flat[idx].copy(), {"resplit": True}))
+            del self.undo_stack[:-UNDO_LIMIT]
+            flat[idx] = 0
+            self._pieces_changed()
+        return {"voxels": int(idx.size), "ml": round(ml, 2), "deleted": int(idx.size)}
+
+    def remove_specks(self, max_ml=1.0, apply=False):
+        """Delete the small loose bits of cartilage: pieces under max_ml that touch no
+        bone (on grainy scans noise leaves hundreds of them). Real costal cartilage runs
+        from a rib, so it is left alone. One step to undo."""
+        with self.lock:
+            lab = self.labels()
+            if lab is None:
+                raise ValueError("Find tissues first")
+            sp = self.scan.spacing
+            cart = lab == 2
+            pieces, n = ndi.label(cart, structure=np.ones((3, 3, 3), bool))
+            if n == 0:
+                return {"pieces": 0, "ml": 0.0, "deleted": 0}
+            ml = np.bincount(pieces.ravel(), minlength=n + 1) * (np.prod(sp) / 1000.0)
+            near = ndi.binary_dilation(lab == 1, structure=np.ones((3, 3, 3), bool), iterations=2)
+            touch = np.zeros(n + 1, bool)
+            touch[np.unique(pieces[near & cart])] = True
+            drop = (ml < float(max_ml)) & ~touch
+            drop[0] = False
+            idx = np.flatnonzero(drop[pieces])
+            out = {"pieces": int(drop.sum()), "ml": round(float(ml[drop].sum()), 2), "deleted": 0}
+            if not apply or idx.size == 0:
+                return out
+            flat = self.edits.reshape(-1)
+            self.undo_stack.append((idx, flat[idx].copy(), {"resplit": True}))
+            del self.undo_stack[:-UNDO_LIMIT]
+            flat[idx] = 0
+            self._pieces_changed()
+        out["deleted"] = int(idx.size)
+        return out
+
+    def export(self, where, title="3D model from CT scan", scale=1.0):
+        """Save the print files into a new folder of their own inside `where`, named
+        after the title and the date and time, so exports never mix or overwrite."""
+        def work():
+            out_dir = new_export_folder(where, title)
+            self.log("Building full-detail print files…")
+            placed = meshlib.place_for_printing(self._meshes(coarse=False, share=(0.0, 0.75)), float(scale))
+            self.progress(0.8, "Saving the print files")
+            report = {"made_with": "ribprint desktop app", "scale": float(scale),
+                      "slices_kept": list(self.z_range), "settings": asdict(self.settings),
+                      "hand_edited_voxels": int((self.edits != NO_EDIT).sum()),
+                      **self.extra, "parts": {}}
+            for name, m in placed.items():
+                m.export(os.path.join(out_dir, f"{name}.stl"))
+                report["parts"][name] = meshlib.mesh_report(m)
+                self.log(f"Saved {name}.stl ({report['parts'][name]['triangles']:,} triangles)")
+            if len(placed) > 1:
+                import trimesh
+                trimesh.util.concatenate(list(placed.values())).export(os.path.join(out_dir, "all_parts.stl"))
+            if threemf.usable(placed):
+                self.progress(0.85, "Saving the 3MF file (separate coloured parts)")
+                report["print_3mf"] = {"file": THREEMF_NAME,
+                                       "parts": threemf.save_3mf(placed, os.path.join(out_dir, THREEMF_NAME), title)}
+                self.log(f"Saved {THREEMF_NAME} (bone, cartilage and calcium as separate parts for your slicer)")
+            note = (f"{self.extra.get('discs', 0)} spinal discs and {self.extra.get('calcium_spots', 0)} calcium "
+                    "spot(s) found. Suggested print colours: bone ivory, cartilage and discs translucent "
+                    "yellow, calcium red.")
+            viewer.build_viewer(placed, os.path.join(out_dir, "viewer.html"), title=title, note=note)
+            with open(os.path.join(out_dir, "report.json"), "w") as f:
+                json.dump(report, f, indent=2, default=float)
+            self.log(f"Exported to {out_dir}")
+            self.job["result"] = {"folder": out_dir, "files": sorted(os.listdir(out_dir))}
+        self._run("exporting", work)
+
+    def anonymize(self, out_dir):
+        def work():
+            if self.source_file:
+                f = scan_io.anonymize_volume_file(self.source_file, out_dir)
+                self.log(f"Wrote {os.path.basename(f)} without any extra header details to {out_dir}")
+                return
+            self.progress(None, "Copying the scan without patient details")
+            n = scan_io.anonymize_dicom_folder(self.folder, out_dir)
+            self.log(f"Wrote {n} files without patient details to {out_dir}")
+        self._run("making an anonymous copy", work)
+
+
+# ---------- helpers ----------
+def new_export_folder(where, title, now=None):
+    """Make and return a new, empty folder inside `where` for one export, e.g.
+    "3D model from CT scan 2026-12-13 19-30". Named from the title the user typed
+    and the time only, never from the scan's file or folder name, which can hold
+    the patient's name. A second export in the same minute gets " (2)", and so on."""
+    stamp = time.strftime("%Y-%m-%d %H-%M", time.localtime(now))
+    name = re.sub(r'[\x00-\x1f<>:"/\\|?*]+', " ", str(title or "")).strip(" .")
+    name = re.sub(r"\s+", " ", name)[:60].strip(" .") or "3D model"
+    base = os.path.join(where, f"{name} {stamp}")
+    os.makedirs(where, exist_ok=True)
+    for n in range(1, 1000):
+        path = base if n == 1 else f"{base} ({n})"
+        try:
+            os.mkdir(path)
+            return path
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"Too many exports named {base!r}")
+
+
+def _cut(hu, lab, axis, i, spacing):
+    """Slice in display orientation. Axial: front at top, patient's left on the
+    right. Front (coronal) and side (sagittal): head at top."""
+    sz, sy, sx = spacing
+    if axis == "z":
+        i = int(np.clip(i, 0, hu.shape[0] - 1))
+        return hu[i], (None if lab is None else lab[i]), sy, sx
+    if axis == "y":
+        i = int(np.clip(i, 0, hu.shape[1] - 1))
+        return hu[::-1, i, :], (None if lab is None else lab[::-1, i, :]), sz, sx
+    i = int(np.clip(i, 0, hu.shape[2] - 1))
+    return hu[::-1, :, i], (None if lab is None else lab[::-1, :, i]), sz, sy
+
+
+def _to_voxel(shape, axis, i, col, row):
+    nz, ny, nx = shape
+    if axis == "z":
+        return i, int(np.clip(row, 0, ny - 1)), int(np.clip(col, 0, nx - 1))
+    if axis == "y":
+        return int(np.clip(nz - 1 - row, 0, nz - 1)), i, int(np.clip(col, 0, nx - 1))
+    return int(np.clip(nz - 1 - row, 0, nz - 1)), int(np.clip(col, 0, ny - 1)), i
+
+
+def _brush_indices(shape, spacing, axis, i, points, radius_mm, depth):
+    """Flat volume indices covered by a round brush dragged through `points`
+    (display pixels) on slice i, `depth` slices thick."""
+    nz, ny, nx = shape
+    sz, sy, sx = spacing
+    if axis == "z":
+        h, w, rmm, cmm, n_ax = ny, nx, sy, sx, nz
+    elif axis == "y":
+        h, w, rmm, cmm, n_ax = nz, nx, sz, sx, ny
+    else:
+        h, w, rmm, cmm, n_ax = nz, ny, sz, sy, nx
+    mask = np.zeros((h, w), bool)
+    rr, rc = radius_mm / rmm, radius_mm / cmm
+    pts = np.asarray(points, float).reshape(-1, 2)
+    # fill in between points so fast strokes stay continuous
+    dense = [pts[0]] if len(pts) else []
+    for a, b in zip(pts[:-1], pts[1:]):
+        n = int(np.ceil(np.hypot((b[0] - a[0]) / max(rc, 0.5), (b[1] - a[1]) / max(rr, 0.5)) * 2)) + 1
+        dense.extend(a + (b - a) * t for t in np.linspace(0, 1, n)[1:])
+    for c, r in dense:
+        r0, r1 = int(max(0, np.floor(r - rr))), int(min(h, np.ceil(r + rr) + 1))
+        c0, c1 = int(max(0, np.floor(c - rc))), int(min(w, np.ceil(c + rc) + 1))
+        if r0 >= r1 or c0 >= c1:
+            continue
+        R, C = np.ogrid[r0:r1, c0:c1]
+        mask[r0:r1, c0:c1] |= ((R - r) / max(rr, 0.5)) ** 2 + ((C - c) / max(rc, 0.5)) ** 2 <= 1
+    rows, cols = np.nonzero(mask)
+    half = max(0, depth - 1) // 2
+    out = []
+    for k in range(i - half, i - half + max(1, depth)):
+        if not 0 <= k < n_ax:
+            continue
+        if axis == "z":
+            out.append(np.ravel_multi_index((np.full_like(rows, k), rows, cols), shape))
+        elif axis == "y":
+            out.append(np.ravel_multi_index((nz - 1 - rows, np.full_like(rows, k), cols), shape))
+        else:
+            out.append(np.ravel_multi_index((nz - 1 - rows, cols, np.full_like(rows, k)), shape))
+    return np.unique(np.concatenate(out)) if out else np.zeros(0, np.int64)
+
+
+def _eighths(m):
+    """The 8 fine voxels of each coarse voxel, as 8 strided views."""
+    return [m[i::2, j::2, k::2] for i in (0, 1) for j in (0, 1) for k in (0, 1)]
+
+
+def _halve(lab):
+    """Half-resolution label volume for the quick 3D preview.
+
+    A coarse voxel is filled when most of its 8 fine voxels are (any tissue), and
+    takes the tissue most of them have. Filling it when ANY of the 8 was set
+    instead puts the surface about 0.6 mm outside the real edge all round, which
+    made ribs look fatter and rounder than they are (and than the exported files).
+    Parts too thin to fill half a coarse voxel (walls, thin cartilage, small
+    calcium) would vanish that way, so for those any one fine voxel still counts,
+    and there the thinner, rarer tissue wins (calcium > disc > cartilage > bone)."""
+    z, y, x = (d - d % 2 for d in lab.shape)
+    lab = lab[:z, :y, :x]
+    counts = [sum((v == L).view(np.uint8) for v in _eighths(lab)) for L in (1, 2, 3)]
+    out = np.zeros((z // 2, y // 2, x // 2), np.uint8)
+    full = (counts[0] + counts[1] + counts[2]) >= 4
+    best = np.argmax(np.stack(counts[::-1]), axis=0)      # ties go to the rarer tissue
+    out[full] = (3 - best)[full]
+    del counts, best, full
+
+    def any_of(m):
+        hit = np.zeros(out.shape, bool)
+        for v in _eighths(m):
+            hit |= v
+        return hit
+    for L in (1, 2, 3):
+        m = lab == L
+        box = seg._bbox(m, 2, m.shape)
+        if box is None:
+            continue
+        sub = m[box]
+        # the parts of this tissue less than about 3 fine voxels across: what's
+        # left after an opening (shrink by one voxel, grow back) takes them away
+        thin = sub & ~ndi.binary_dilation(ndi.binary_erosion(sub))
+        if not thin.any():
+            continue
+        m[:] = False
+        m[box] = thin
+        out[any_of(m) & (out < L)] = L
+    out[any_of(lab == 4)] = 4
+    return out

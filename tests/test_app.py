@@ -1,0 +1,373 @@
+"""Checks the desktop app's engine (no window needed): open a fake scan, find
+tissues (reporting progress, and stopping when asked), paint, delete a piece,
+undo, keep a height band, preview and export.
+Run:  python tests/test_app.py"""
+import os
+import sys
+import tempfile
+import time
+import weakref
+
+import numpy as np
+from scipy import ndimage as ndi
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import make_phantom_real as R  # noqa: E402
+from ribprint import segment as seg  # noqa: E402
+from ribprint.app.session import Session, _halve  # noqa: E402
+
+
+def wait(s, seen=None, live=None):
+    """Wait for the job; if seen is a list, collect the progress steps shown. If live
+    is a list, collect the labels shown on a front slice while the search goes on."""
+    while s.job["busy"]:
+        if seen is not None:
+            p = s.status()["progress"]
+            if p[1] and (not seen or seen[-1] != p):
+                seen.append(p)
+        if live is not None and s.status()["live"] and s.live is not None:
+            b = s.slice_bytes("y", s.scan.hu.shape[1] // 2)
+            w, h = int.from_bytes(b[0:2], "little"), int.from_bytes(b[2:4], "little")
+            live.append(set(np.unique(np.frombuffer(b, np.uint8, w * h, 12 + w * h)).tolist()))
+        time.sleep(0.02 if seen is not None else 0.2)
+    assert not s.job["error"], s.job["log"]
+
+
+def check_lasso_and_specks(s, parts):
+    """Lasso delete on the 3D preview: a loop drawn on the screen removes only the chosen
+    kind inside it, where the preview draws it, in one undo step. Loose cartilage specks
+    go in one step too, and cartilage touching bone stays."""
+    import base64, gzip, struct
+    lab0 = s.labels().copy()
+    lo, hi = s.z_range
+    off, shift = s._screen
+
+    def drawn_at(mask):          # where the preview draws these voxels, mm
+        zyx = np.argwhere(mask).astype(float)
+        return ((zyx - off) * np.asarray(s.scan.spacing))[:, ::-1] + shift
+    # the mapping agrees with the preview's own cartilage surface
+    raw = gzip.decompress(base64.b64decode(parts["cartilage"]["data"]))
+    box = np.array(struct.unpack("<II6f", raw[:32])[2:]).reshape(2, 3)
+    cart = lab0 == 2
+    cart[:lo] = False
+    cart[hi:] = False
+    soft = (lab0 == 2) | (lab0 == 3)          # the preview's cartilage part holds the discs too
+    soft[:lo] = False
+    soft[hi:] = False
+    mm = drawn_at(soft)
+    assert np.abs(mm.min(0) - box[0]).max() < 3 and np.abs(mm.max(0) - box[1]).max() < 3, (mm.min(0), box)
+    # a camera looking straight at the front, the screen spanning the model (x across, z up)
+    x0, x1 = mm[:, 0].min() - 5, mm[:, 0].max() + 5
+    z0, z1 = mm[:, 2].min() - 5, mm[:, 2].max() + 5
+    m = np.zeros((4, 4))
+    m[0, 0], m[0, 3] = 2 / (x1 - x0), -1 - 2 * x0 / (x1 - x0)
+    m[1, 2], m[1, 3] = 2 / (z1 - z0), -1 - 2 * z0 / (z1 - z0)
+    m[3, 3] = 1
+    mvp = m.T.reshape(-1).tolist()                 # column by column, as WebGL has it
+    loop = [[-1.0, -1.0], [0.0, -1.0], [0.0, 1.0], [-1.0, 1.0]]   # the left half of the screen
+    want = cart.copy()
+    want[cart] = drawn_at(cart)[:, 0] < (x0 + x1) / 2
+    dry = s.lasso(mvp, loop, [2])
+    assert dry["deleted"] == 0 and (s.labels() == lab0).all()
+    assert abs(dry["voxels"] - want.sum()) <= 0.002 * want.sum() + 5, (dry, want.sum())
+    r = s.lasso(mvp, loop, [2], apply=True)
+    now = s.labels()
+    gone = (lab0 != 0) & (now == 0)
+    assert (lab0[gone] == 2).all() and (gone & ~want).sum() <= 5 and r["deleted"] == gone.sum() > 0
+    assert ((now == 1) == (lab0 == 1)).all()                            # no bone touched
+    assert s.undo() and (s.labels() == lab0).all()
+    # loose specks: a little blob of cartilage painted away from any bone goes; the rest stays
+    n = s.paint("z", 70, [[40, 60]], 2.0, 2, depth=1)
+    assert n > 0
+    before = s.labels()
+    dry = s.remove_specks(1.0)
+    assert dry["pieces"] >= 1 and dry["deleted"] == 0
+    r = s.remove_specks(1.0, apply=True)
+    after = s.labels()
+    assert after[70, 60, 40] == 0 and r["deleted"] > 0
+    assert ((before == 2) & (after == 0)).sum() == r["deleted"]
+    assert (after[before != 2] == before[before != 2]).all()
+    assert s.undo() and s.undo() and (s.labels() == lab0).all()
+
+
+def test_app_flow():
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "scan")
+        R.write_dicom(R.build(noise_sd=25), src)
+        s = Session()
+        s.open(src); wait(s)
+        assert s.info()["phi_fields"] >= 3
+        seen, live = [], []
+        s.find_tissues({"bone_hu": 200, "cart_lo_hu": 85}); wait(s, seen, live)
+        # while it searched, the slices showed bone (then more) before it was done
+        assert live and any(1 in x for x in live) and s.live is None, live[:3]
+        lab = s.labels()
+        # showing the search on the slices is for show only: the model is exactly what
+        # the search finds with nothing watching
+        m = seg.segment(s.scan.hu, s.scan.spacing, s.settings)
+        plain = np.zeros_like(lab)
+        for k, n in ((1, "bone"), (2, "cartilage"), (3, "discs"), (4, "calcium")):
+            plain[m[n]] = k
+        assert (plain == lab).all(), int((plain != lab).sum())
+        del m, plain
+        assert (lab == 1).any() and (lab == 2).any() and (lab == 3).any() and (lab == 4).any()
+        extra = s.info()["extra"]
+        assert extra["warnings"] == [] and set(extra["left_out"]) == {"shoulders_ml", "dye_ml", "contrast_ml"}
+        assert extra["left_out"]["contrast_ml"] == 0
+        # this fake scan is all chest, so the height kept is the whole scan
+        assert s.z_range == (0, lab.shape[0]) and not extra.get("chest_only")
+        # the app's progress box gets named steps, in order
+        steps = [p[1] for p in seen]
+        assert {"Finding bone", "Finding cartilage", "Finding spinal discs"} <= set(steps), steps
+        shares = [p[0] for p in seen if p[0] is not None]
+        assert shares == sorted(shares) and s.status()["elapsed"] > 0, seen
+        # Stop: a second run stopped at once leaves the first result as it was
+        assert not s.stop()                         # nothing running
+        s.find_tissues({"cart_lo_hu": 60})
+        assert s.stop()
+        wait(s)
+        assert s.job["stopped"] and (s.labels() == lab).all()
+        # while searching again, the slices show only what this search has found so far,
+        # plus anything painted by hand (never old results); a mask the search has
+        # dropped is simply not drawn
+        n = s.paint("z", 70, [[100, 50], [130, 55]], 4.0, 2, depth=1)
+        bone_now = lab == 1
+
+        def top(z):
+            b = s.slice_bytes("z", z)
+            w, h = int.from_bytes(b[0:2], "little"), int.from_bytes(b[2:4], "little")
+            return np.frombuffer(b, np.uint8, w * h, 12 + w * h).reshape(h, w)
+        s.live = {}
+        assert set(np.unique(top(70)).tolist()) == {0, 2}          # the painted stroke only
+        s.live = {1: weakref.ref(bone_now)}
+        t = top(70)
+        assert (t[s.edits[70] == 2] == 2).all() and (t[bone_now[70] & (s.edits[70] == 255)] == 1).all()
+        s.live = {1: weakref.ref(np.ones_like(bone_now))}           # already gone
+        assert set(np.unique(top(70)).tolist()) == {0, 2}
+        s.live = None
+        assert s.undo() and (s.edits != 255).sum() == 0
+        del bone_now
+        # slices come back in all three directions with the right size
+        for axis in "zyx":
+            b = s.slice_bytes(axis, 50)
+            w, h = int.from_bytes(b[0:2], "little"), int.from_bytes(b[2:4], "little")
+            assert len(b) == 12 + 2 * w * h
+        # paint cartilage, then undo it
+        n = s.paint("z", 70, [[100, 50], [130, 55]], 4.0, 2, depth=3)
+        assert n > 0 and (s.edits != 255).sum() == n
+        assert s.undo() and (s.edits != 255).sum() == 0
+        # delete a piece of cartilage by clicking it (top-down slice)
+        z, y, x = [int(v[0]) for v in (lab == 2).nonzero()]
+        r = s.delete_blob("z", z, x, y, force=True)
+        assert r["deleted"] > 0 and s.labels()[z, y, x] == 0
+        assert s.undo() and s.labels()[z, y, x] == 2
+        # clicking one rib deletes that rib only, not the spine and every rib joined to it
+        bone = s.labels() == 1
+        pc = s.ensure_pieces()
+        assert "spine" in pc.names and pc.names.count("bone") >= 20, pc.names
+        rib = max((i for i, n in enumerate(pc.names) if n == "bone"), key=lambda i: pc.ml[i] if pc.ml[i] < 30 else 0)
+        rz, ry, rx = np.unravel_index(int(pc.voxels(rib, bone.shape)[0]), bone.shape)
+        r = s.delete_blob("z", rz, rx, ry)
+        assert r["deleted"] > 0 and r["label"] == "bone" and r["piece"] == rib, r
+        gone = bone & (s.labels() == 0)
+        assert gone.sum() == r["deleted"] and r["deleted"] < 0.05 * bone.sum()
+        assert s.undo() and s.last_undone_piece == rib and (s.labels() == 1).sum() == bone.sum()
+        # the spine is big: the app asks first
+        spine = pc.names.index("spine")
+        assert s.delete_piece(spine, s.pieces_gen)["needs_confirm"]
+        assert s.delete_piece(spine, s.pieces_gen - 1)["stale"]      # numbers from an older split
+        # keep a height band (finding tissues again keeps a band set by hand), preview, export
+        s.set_range(20, 120)
+        assert s.range_by_hand
+        got = {}
+        s.preview(lambda parts: got.update(parts={p["name"]: p for p in parts})); wait(s)
+        assert set(got["parts"]) == {"bone", "cartilage", "calcium"}
+        # every triangle of the 3D preview knows which bone it belongs to, so a click can delete it
+        import base64, gzip
+        names = s.preview_info["names"]
+        for name, part in got["parts"].items():
+            ids = np.frombuffer(gzip.decompress(base64.b64decode(part["ids"])), np.uint32)
+            assert (ids > 0).mean() > 0.99, name
+            kinds = {names[i] for i in set(ids.tolist()) if i}
+            assert kinds <= ({"bone", "spine"} if name == "bone" else {"cartilage", "disc"} if name == "cartilage"
+                             else {"calcium"}), (name, kinds)
+        some_rib = next(i for i, n in enumerate(names) if n == "bone")
+        r = s.delete_piece(some_rib, s.preview_info["gen"])
+        assert r["deleted"] > 0 and r["gen"] == s.preview_info["gen"]
+        assert s.undo()
+        check_lasso_and_specks(s, got["parts"])
+        where = os.path.join(tmp, "out")
+        s.export(where, "Test", 1.0); wait(s)
+        # each export goes into a new folder of its own, named from the title and time
+        out = s.job["result"]["folder"]
+        assert os.path.dirname(out) == where and os.path.basename(out).startswith("Test 20"), out
+        for f in ("bone.stl", "cartilage.stl", "calcium.stl", "all_parts.stl", "viewer.html", "report.json"):
+            assert os.path.getsize(os.path.join(out, f)) > 0, f
+        for f in os.listdir(out):
+            data = open(os.path.join(out, f), "rb").read()
+            assert b"DOE^JANE" not in data and b"FAKE12345" not in data and b"Fake Hospital" not in data
+        # the 3MF holds the three parts, named, and no patient details (its insides are zipped)
+        import trimesh
+        import zipfile
+        from test_threemf import read_3mf
+        f3 = os.path.join(out, "print_model.3mf")
+        with zipfile.ZipFile(f3) as z:
+            inside = b"".join(z.read(n) for n in z.namelist())
+        assert b"DOE^JANE" not in inside and b"FAKE12345" not in inside and b"Fake Hospital" not in inside
+        got = read_3mf(f3)
+        assert set(got["parts"]) == {"Bone", "Cartilage and discs", "Calcium buildup"}
+        bone = got["parts"]["Bone"]
+        before = trimesh.Trimesh(bone["v"], bone["f"]).volume
+        # a rib deleted by clicking is left out of the 3MF as well
+        lab = s.labels()
+        pc = s.ensure_pieces()
+
+        def in_band(i):
+            z = np.unravel_index(pc.voxels(i, lab.shape), lab.shape)[0]
+            return z.min() >= 20 and z.max() < 120
+        rib2 = next(i for i, n in enumerate(pc.names) if n == "bone" and pc.ml[i] < 30 and in_band(i))
+        r = s.delete_piece(rib2, s.pieces_gen, force=True)
+        assert r["deleted"] > 0 and r["label"] == "bone", r
+        s.export(where, "Test", 1.0); wait(s)
+        out2 = s.job["result"]["folder"]
+        assert out2 != out and sorted(os.listdir(where)) == sorted(map(os.path.basename, (out, out2)))
+        assert os.path.isfile(os.path.join(out, "print_model.3mf"))   # the first export is untouched
+        bone2 = read_3mf(os.path.join(out2, "print_model.3mf"))["parts"]["Bone"]
+        after = trimesh.Trimesh(bone2["v"], bone2["f"]).volume
+        assert len(bone2["f"]) < len(bone["f"])
+        assert abs((before - after) / 1000 - r["ml"]) < 0.3 * r["ml"], (before, after, r["ml"])
+
+
+def test_export_folder_names():
+    """Export folders: title and time only, safe on every system, never reused."""
+    from ribprint.app.session import new_export_folder
+    with tempfile.TemporaryDirectory() as tmp:
+        t = time.mktime((2026, 12, 13, 19, 30, 5, 0, 0, -1))
+        a = new_export_folder(tmp, "My ribs", t)
+        b = new_export_folder(tmp, "My ribs", t)
+        c = new_export_folder(tmp, 'a/b\\c:d*?"<>| ..', t)
+        d = new_export_folder(tmp, "   ", t)
+        assert [os.path.basename(p) for p in (a, b, c, d)] == [
+            "My ribs 2026-12-13 19-30", "My ribs 2026-12-13 19-30 (2)",
+            "a b c d 2026-12-13 19-30", "3D model 2026-12-13 19-30"]
+        assert all(os.path.isdir(p) and os.path.dirname(p) == tmp for p in (a, b, c, d))
+        e = new_export_folder(os.path.join(tmp, "new", "place"), "x" * 200, t)   # parent made, name kept short
+        assert os.path.isdir(e) and len(os.path.basename(e)) == 60 + 17
+
+
+def test_open_nrrd_file():
+    """One-file scans (.nrrd, as shared online or made by 3D Slicer) open like a folder,
+    and the anonymous copy keeps the image but drops every other header field."""
+    import numpy as np
+    import SimpleITK as sitk
+    vol = R.build(noise_sd=25)
+    with tempfile.TemporaryDirectory() as tmp:
+        img = sitk.GetImageFromArray(np.clip(vol, -1024, 3000).astype(np.int16))
+        img.SetSpacing((R.SX, R.SY, R.SZ))
+        img.SetMetaData("PatientName", "DOE^JANE")
+        f = os.path.join(tmp, "chest scan.nrrd")
+        sitk.WriteImage(img, f, useCompression=True)
+        s = Session()
+        series = s.list_series(f)                       # the file itself...
+        assert len(series) == 1 and series[0]["slices"] == vol.shape[0]
+        assert s.list_series(tmp)[0]["uid"] == series[0]["uid"]   # ...or the folder holding it
+        s.open(f, series[0]["uid"]); wait(s)
+        info = s.info()
+        assert info["shape"] == list(vol.shape) and info["phi_fields"] == 1
+        assert abs(info["spacing"][0] - R.SZ) < 1e-3
+        s.find_tissues({}); wait(s)
+        assert (s.labels() == 2).any()                  # cartilage found
+        s.anonymize(os.path.join(tmp, "anon")); wait(s)
+        anon = os.listdir(os.path.join(tmp, "anon"))
+        assert anon == ["scan_anonymous.nrrd"]
+        data = open(os.path.join(tmp, "anon", anon[0]), "rb").read()
+        assert b"DOE^JANE" not in data and b"PatientName" not in data
+
+
+def test_picks_soft_tissue_series():
+    """A scan CD often holds a soft-tissue series and a sharpened lung series of the same
+    slices; the lung one is grainy and its grain passes for cartilage, so the soft-tissue
+    one opens first, whatever order they come in."""
+    import pydicom
+    from pydicom.uid import generate_uid
+    from ribprint import scan_io
+    from ribprint.app import selftest
+    vol = selftest.fake_chest()
+    with tempfile.TemporaryDirectory() as tmp:
+        for sub, desc in (("1", "LUNG 1.0 B70f"), ("2", "CHEST 1.0 SOFT")):
+            folder = os.path.join(tmp, sub)
+            selftest.write_dicom(vol, folder)
+            uid = generate_uid()
+            for f in os.listdir(folder):
+                ds = pydicom.dcmread(os.path.join(folder, f))
+                ds.SeriesDescription, ds.SeriesInstanceUID = desc, uid
+                ds.save_as(os.path.join(folder, f))
+        series = scan_io.list_series(tmp)
+        assert [x["description"] for x in series] == ["CHEST 1.0 SOFT", "LUNG 1.0 B70f"]
+        assert scan_io.load_scan(tmp).description == "CHEST 1.0 SOFT"
+
+
+def test_theme_setting_is_remembered():
+    """The light/dark pick is saved by the app (the window forgets its own storage),
+    only known values are kept, and a fresh start reads it back."""
+    import json
+    import urllib.request
+    from ribprint.app import server as srv
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["RIBPRINT_SETTINGS"] = os.path.join(tmp, "sub", "settings.json")
+        try:
+            app = srv.App()
+            httpd, url = srv.start(app, 0)
+            base = url.split("/?")[0]
+
+            def call(body=None):
+                req = urllib.request.Request(base + "/api/settings", headers={"X-Ribprint-Key": app.token,
+                                             "Content-Type": "application/json"},
+                                             data=None if body is None else json.dumps(body).encode())
+                return json.loads(urllib.request.urlopen(req, timeout=10).read())
+            assert call() == {}
+            assert call({"theme": "dark", "evil": "x"}) == {"theme": "dark"}
+            assert call({"theme": "purple"}) == {"theme": "dark"}
+            httpd.shutdown()
+            assert srv.load_settings() == {"theme": "dark"}
+            page = (srv.WEB / "app.html").read_text(encoding="utf-8")
+            assert 'id="btnTheme"' in page
+        finally:
+            del os.environ["RIBPRINT_SETTINGS"]
+
+
+def test_preview_keeps_true_thickness():
+    """The quick preview halves big scans. Ribs must keep their real thickness there
+    (filling a coarse voxel when any fine voxel was bone made them ~1.3 mm fatter),
+    while walls and cartilage too thin for the coarse grid must still show."""
+    z, y, x = np.mgrid[:48, :48, :48]
+    d = 0.6 * y + 0.8 * x - 0.15 * z - 30.3        # across a slab tilted like a rib (not on the grid)
+    lab = np.zeros((48, 48, 48), np.uint8)
+    lab[(abs(d) <= 2.5) & (z > 3) & (z < 44)] = 1       # bone 5 voxels thick
+    lab[(abs(d - 10) <= 0.5) & (z > 3) & (z < 44)] = 1  # a tilted wall one voxel thick
+    lab[(abs(d + 10) <= 0.5) & (z > 3) & (z < 44)] = 2  # thin cartilage
+    lab[24, 30, 5] = 4                                   # one voxel of calcium
+    h = _halve(lab)
+    slab = (abs(d) <= 6)[::2, ::2, ::2]
+    ratio = (h[slab] == 1).sum() * 8 / (lab[abs(d) <= 6] == 1).sum()
+    assert 0.95 < ratio < 1.1, ratio                   # was 1.31 when any voxel counted
+    for part, at in ((1, 10), (2, -10)):              # thin parts still show, without holes
+        near = (abs(d - at) <= 1.5)[::2, ::2, ::2]
+        rows = (h == part) & near
+        assert rows.any(axis=(1, 2))[3:21].all()
+        n = ndi.label(rows, np.ones((3, 3, 3)))[1]
+        assert n == 1, n
+    assert (h == 4).sum() == 1
+
+
+if __name__ == "__main__":
+    t = time.time()
+    test_picks_soft_tissue_series()
+    test_app_flow()
+    test_open_nrrd_file()
+    test_theme_setting_is_remembered()
+    test_preview_keeps_true_thickness()
+    print(f"App test passed ({time.time() - t:.0f}s)")
+

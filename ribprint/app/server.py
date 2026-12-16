@@ -1,0 +1,257 @@
+"""Tiny local web server behind the desktop app. It only listens on this computer
+(127.0.0.1) and every request must carry a random key made at start-up, so web
+pages and other programs can't reach the scan."""
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import secrets
+import socketserver
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from .session import Busy, Session
+
+WEB = Path(__file__).resolve().parent.parent / "web"
+# set file types by hand: on some Windows PCs the registry gives .js/.css odd types,
+# and the window then refuses the page's style sheet
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+         ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml",
+         ".json": "application/json"}
+
+
+def settings_path() -> Path:
+    """Where small app preferences (like light or dark look) are kept between runs.
+    Kept by the app, not the window, because the window's own storage is wiped
+    each run and the address changes every start."""
+    if os.environ.get("RIBPRINT_SETTINGS"):
+        return Path(os.environ["RIBPRINT_SETTINGS"])
+    if sys.platform.startswith("win"):
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "ribprint" / "settings.json"
+
+
+SETTINGS_ALLOWED = {"theme": {"auto", "light", "dark"}}
+
+
+def load_settings() -> dict:
+    try:
+        d = json.loads(settings_path().read_text(encoding="utf-8"))
+        return {k: v for k, v in d.items() if k in SETTINGS_ALLOWED and v in SETTINGS_ALLOWED[k]}
+    except Exception:
+        return {}
+
+
+def save_settings(new: dict) -> dict:
+    d = load_settings()
+    d.update({k: v for k, v in new.items() if k in SETTINGS_ALLOWED and v in SETTINGS_ALLOWED[k]})
+    try:
+        f = settings_path()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(d), encoding="utf-8")
+    except OSError:
+        pass   # can't save (read-only home?): the choice still lasts until the app closes
+    return d
+
+
+class App:
+    def __init__(self):
+        self.session = Session()
+        self.token = secrets.token_urlsafe(24)
+        self.preview_parts = None
+        self.window = None          # pywebview window, when running as a desktop window
+
+    # folder or file picker: native dialog in the app window, else a helper process with tkinter
+    def pick_folder(self, title="Choose a folder", files=False):
+        if self.window is not None:
+            try:
+                import webview
+                fd_ = getattr(webview, "FileDialog", None)
+                if files:
+                    kind = getattr(fd_, "OPEN", None) or webview.OPEN_DIALOG
+                    res = self.window.create_file_dialog(kind, file_types=(
+                        "Scan files (*.nrrd;*.nhdr;*.nii;*.nii.gz;*.mha;*.mhd)", "All files (*.*)"))
+                else:
+                    kind = getattr(fd_, "FOLDER", None) or webview.FOLDER_DIALOG
+                    res = self.window.create_file_dialog(kind)
+                if isinstance(res, str):
+                    return res
+                return res[0] if res else ""
+            except Exception:
+                pass
+        import tempfile
+        fd, answer = tempfile.mkstemp(prefix="ribprint_pick_", suffix=".txt")
+        os.close(fd)
+        flag = "--pick-file" if files else "--pick-folder"
+        if getattr(sys, "frozen", False):          # packaged app: ask our own exe for a dialog
+            cmd = [sys.executable, flag, title, answer]
+        else:
+            cmd = [sys.executable, "-m", "ribprint.app", flag, title, answer]
+        try:
+            out = subprocess.run(cmd, capture_output=True, timeout=600)
+            if out.returncode != 0:
+                return None
+            with open(answer, encoding="utf-8") as fh:
+                return fh.read().strip()
+        except Exception:
+            return None   # no dialog available: the page asks for a typed path
+        finally:
+            try:
+                os.remove(answer)
+            except OSError:
+                pass
+
+
+def make_handler(app: App):
+    S = app.session
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "ribprint"
+
+        def log_message(self, *a):   # keep the console quiet
+            pass
+
+        def _send(self, code, body: bytes, ctype="application/json"):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, obj, code=200):
+            self._send(code, json.dumps(obj, default=float).encode())
+
+        def _authed(self, q):
+            return secrets.compare_digest(self.headers.get("X-Ribprint-Key", "") or q.get("k", [""])[0], app.token)
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            q = parse_qs(u.query)
+            if u.path in ("/", "/index.html"):
+                return self._send(200, (WEB / "app.html").read_bytes(), "text/html; charset=utf-8")
+            if u.path.startswith("/web/"):
+                f = (WEB / u.path[5:]).resolve()
+                if WEB in f.parents and f.is_file():
+                    ctype = TYPES.get(f.suffix.lower()) or mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+                    return self._send(200, f.read_bytes(), ctype)
+                return self._send(404, b"not found", "text/plain")
+            if not u.path.startswith("/api/"):
+                return self._send(404, b"not found", "text/plain")
+            if not self._authed(q):
+                return self._json({"error": "bad key"}, 403)
+            try:
+                if u.path == "/api/settings":
+                    return self._json(load_settings())
+                if u.path == "/api/status":
+                    return self._json(S.status())
+                if u.path == "/api/info":
+                    return self._json(S.info())
+                if u.path == "/api/slice":
+                    body = S.slice_bytes(q["axis"][0], int(q["i"][0]), q.get("window", ["soft"])[0])
+                    return self._send(200, body, "application/octet-stream")
+                if u.path == "/api/preview":
+                    return self._json({"parts": app.preview_parts or [], **S.preview_info})
+                return self._json({"error": "unknown"}, 404)
+            except Exception as e:
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 400)
+
+        def do_POST(self):
+            u = urlparse(self.path)
+            q = parse_qs(u.query)
+            if not self._authed(q):
+                return self._json({"error": "bad key"}, 403)
+            n = int(self.headers.get("Content-Length", "0") or 0)
+            try:
+                data = json.loads(self.rfile.read(n) or b"{}")
+            except json.JSONDecodeError:
+                return self._json({"error": "bad request"}, 400)
+            try:
+                p = u.path
+                if p == "/api/settings":
+                    return self._json(save_settings(data if isinstance(data, dict) else {}))
+                if p == "/api/pick_folder":
+                    res = app.pick_folder(data.get("title", "Choose a folder"), files=bool(data.get("files")))
+                    return self._json({"folder": res, "available": res is not None})
+                if p == "/api/list_series":
+                    return self._json({"series": S.list_series(data["folder"])})
+                if p == "/api/open":
+                    S.open(data["folder"], data.get("series_uid"))
+                    return self._json({"ok": True})
+                if p == "/api/stop":
+                    return self._json({"stopping": S.stop()})
+                if p == "/api/find":
+                    S.find_tissues(data.get("settings", {}))
+                    return self._json({"ok": True})
+                if p == "/api/paint":
+                    n = S.paint(data["axis"], data["i"], data["points"], data["radius_mm"],
+                                data["label"], data.get("depth", 1))
+                    return self._json({"changed": n})
+                if p == "/api/delete_blob":
+                    return self._json(S.delete_blob(data["axis"], data["i"], data["col"], data["row"],
+                                                    data.get("force", False)))
+                if p == "/api/delete_piece":
+                    return self._json(S.delete_piece(data["piece"], data.get("gen"), data.get("force", False)))
+                if p == "/api/lasso":
+                    return self._json(S.lasso(data["mvp"], data["loop"], data.get("labels", [2]),
+                                              bool(data.get("apply"))))
+                if p == "/api/remove_specks":
+                    return self._json(S.remove_specks(float(data.get("max_ml", 1.0)), bool(data.get("apply"))))
+                if p == "/api/undo":
+                    ok = S.undo()
+                    return self._json({"undone": ok, "piece": S.last_undone_piece, "gen": S.pieces_gen})
+                if p == "/api/clear_edits":
+                    S.clear_edits()
+                    return self._json({"ok": True})
+                if p == "/api/range":
+                    S.set_range(data["lo"], data["hi"])
+                    return self._json({"z_range": list(S.z_range)})
+                if p == "/api/preview":
+                    app.preview_parts = None
+                    S.preview(lambda parts: setattr(app, "preview_parts", parts))
+                    return self._json({"ok": True})
+                if p == "/api/export":
+                    S.export(data["folder"], data.get("title") or "3D model from CT scan", data.get("scale", 1.0))
+                    return self._json({"ok": True})
+                if p == "/api/quit":
+                    self._json({"ok": True})
+                    threading.Timer(0.3, lambda: os._exit(0)).start()
+                    return
+                if p == "/api/anonymize":
+                    S.anonymize(data["folder"])
+                    return self._json({"ok": True})
+                return self._json({"error": "unknown"}, 404)
+            except Busy as e:
+                return self._json({"error": str(e), "busy": True}, 409)
+            except KeyError as e:
+                return self._json({"error": f"missing {e}"}, 400)
+            except Exception as e:
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 400)
+
+    return Handler
+
+
+class LocalServer(ThreadingHTTPServer):
+    """The standard server looks up this computer's full network name when it
+    starts, which can take half a minute on some Macs and networks. The app only
+    talks to itself, so it skips that."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+def start(app: App, port: int = 0) -> tuple[ThreadingHTTPServer, str]:
+    httpd = LocalServer(("127.0.0.1", port), make_handler(app))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/?k={app.token}"
+    return httpd, url

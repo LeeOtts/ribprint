@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ribprint: CT scan to 3D print</title>
+<link rel="icon" href="/web/logo.svg" type="image/svg+xml">
+<script>
+  // follow the computer's light/dark setting straight away (no white flash); app.js then applies the saved choice
+  try { if (matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.dataset.theme = "dark"; } catch (_) {}
+</script>
+<link rel="stylesheet" href="/web/app.css">
+</head>
+<body>
+<header>
+  <strong class="brand"><img src="/web/logo.svg" alt="" width="24" height="24">ribprint</strong>
+  <nav class="pages" aria-label="Pages">
+    <button id="tabScan" class="on" title="Open a scan, look at the slices and change the settings">Scan</button><button id="tabView" disabled title="The 3D model, full screen">3D model</button>
+  </nav>
+  <button id="btnOpen" class="primary">Open scan folder…</button>
+  <button id="btnOpenFile" title="One-file scans: .nrrd, .nii / .nii.gz, .mha">Open scan file…</button>
+  <input id="folderPath" placeholder="…or paste a folder or file path here" spellcheck="false">
+  <button id="btnGo">Open</button>
+  <select id="series" hidden></select>
+  <span id="scanInfo" class="muted"></span>
+  <button id="btnTheme" title="Switch between the light and dark look (remembered next time)">Dark mode</button>
+  <button id="btnQuit" title="Close ribprint">Quit</button>
+</header>
+
+<main>
+  <aside id="side">
+    <div id="viewHead">
+      <button id="btnBack" title="Back to the slices and settings (Esc)">← Back to scan</button>
+      <button id="btnFold" title="Hide or show this panel">Hide panel</button>
+    </div>
+    <section id="secFind">
+      <h2>1. Find tissues</h2>
+      <label class="sl">Bone starts at <b id="v_bone">200</b> HU
+        <input type="range" id="s_bone" min="120" max="400" step="10" value="200"></label>
+      <label class="sl">Cartilage starts at <b id="v_cart">85</b> HU
+        <input type="range" id="s_cart" min="50" max="150" step="5" value="85"></label>
+      <label class="sl">Calcium starts at <b id="v_calc">200</b> HU
+        <input type="range" id="s_calc" min="150" max="450" step="10" value="200"></label>
+      <label class="ck"><input type="checkbox" id="c_discs" checked> Spinal discs (printed with cartilage)</label>
+      <label class="ck"><input type="checkbox" id="c_calc" checked> Calcium buildup</label>
+      <label class="ck" title="Left out unless ticked, so the model is the rib cage, spine and breastbone"><input type="checkbox" id="c_shoulders"> Shoulder blades, collar bones and arms</label>
+      <button id="btnFind" class="primary wide" disabled>Find bone and cartilage</button>
+      <p class="hint">This runs by itself when you open a scan, then the 3D model is built. To redo it, change the
+        numbers and press the button again. Lower numbers find fainter tissue but may grab extra. Your hand edits are kept.</p>
+    </section>
+
+    <section id="secTouch">
+      <h2>2. Touch up</h2>
+      <div class="sliceOnly">
+      <div class="tools" id="tools">
+        <button data-tool="look" class="on" title="Click to move the other views to that spot">Look</button>
+        <button data-tool="paint" title="Drag to paint">Paint</button>
+        <button data-tool="erase" title="Drag to erase">Erase</button>
+        <button data-tool="blob" title="Click a bone (on a slice or in the 3D model) to delete just that bone">Delete piece</button>
+      </div>
+      <div class="labels" id="labels">
+        <button data-label="1"><i style="background:#4FA3FF"></i>Bone</button>
+        <button data-label="2" class="on"><i style="background:#F2C94C"></i>Cartilage</button>
+        <button data-label="3"><i style="background:#F2994A"></i>Disc</button>
+        <button data-label="4"><i style="background:#E03131"></i>Calcium</button>
+      </div>
+      <label class="sl">Brush size <b id="v_brush">4</b> mm
+        <input type="range" id="s_brush" min="1" max="15" step="0.5" value="4"></label>
+      <label class="sl">Brush depth <b id="v_depth">1</b> slice(s)
+        <input type="range" id="s_depth" min="1" max="9" step="2" value="1"></label>
+      </div>
+      <p class="hint viewOnly">Use “Click to delete” or “Lasso delete” above the model to take bits away. Drag to turn it, scroll to zoom.</p>
+      <button id="btnSpecks" class="wide" disabled title="Deletes cartilage bits smaller than 1 ml that don't touch any bone (grainy scans leave lots of them). You see how many first, and Undo brings them back.">Remove loose cartilage specks</button>
+      <div class="row2">
+        <button id="btnUndo" disabled>Undo</button>
+        <button id="btnClear" disabled>Clear all edits</button>
+      </div>
+      <p class="hint sliceOnly">Scroll a view to move through slices. Press Ctrl+Z to undo. To clear a lot at once, use
+        “Lasso delete” above the 3D view and draw around it.</p>
+    </section>
+
+    <section id="secRange">
+      <h2>3. Keep this height</h2>
+      <label class="sl">Bottom <b id="v_lo">0</b> mm
+        <input type="range" id="s_lo" min="0" max="100" value="0"></label>
+      <label class="sl">Top <b id="v_hi">0</b> mm
+        <input type="range" id="s_hi" min="0" max="100" value="100"></label>
+      <p class="hint">The grey bands in the front and side views are left out of the print. A whole-body scan starts as just the chest.</p>
+    </section>
+
+    <section id="secExport">
+      <h2>4. Preview and export</h2>
+      <button id="btnPreview" class="wide" disabled>Update 3D preview</button>
+      <p class="hint" id="previewHint"></p>
+      <label class="sl">Title for the viewer
+        <input id="title" value="3D model from CT scan"></label>
+      <label class="sl">Print size <b id="v_scale">100</b>%
+        <input type="range" id="s_scale" min="25" max="150" step="5" value="100"></label>
+      <button id="btnExport" class="primary wide" disabled>Export print files…</button>
+      <button id="btnAnon" class="wide" disabled>Save scan copy without patient details…</button>
+    </section>
+  </aside>
+
+  <section id="views">
+    <div id="notice" hidden role="alert"><div id="noticeText"></div><button id="btnNotice" title="Hide this message">OK</button></div>
+    <div class="view" data-axis="y"><div class="vt">Front <span></span></div><canvas></canvas></div>
+    <div class="view" data-axis="x"><div class="vt">Side <span></span></div><canvas></canvas></div>
+    <div class="view" data-axis="z"><div class="vt">Top-down <span></span></div><canvas></canvas></div>
+    <div class="view" id="v3d"><div class="vt">3D <span id="t3d">the 3D model appears here once a scan is open</span>
+      <span class="vbtn"><button id="btnCut3d" class="cut" title="Then click a bone in the 3D model to delete just that bone">Click to delete</button><button id="btnLasso" class="cut" title="Then draw a loop around the bits to remove: everything of the chosen kind inside the loop goes, front to back">Lasso delete</button><select id="lassoWhat" hidden title="What the lasso removes"><option value="2">cartilage</option><option value="1">bone</option><option value="1,2">bone and cartilage</option><option value="1,2,3,4">everything</option></select><button id="btnFull" title="Show the 3D model full screen">Full screen</button><button data-v="front">Front</button><button data-v="back">Back</button><button data-v="left">Left</button><button data-v="right">Right</button></span></div>
+      <canvas id="c3d"></canvas><canvas id="c3dLoop"></canvas></div>
+    <div id="work" hidden>
+      <div class="card" role="status" aria-live="polite">
+        <div class="wtop"><span class="spin"></span><b id="workTitle">Working…</b></div>
+        <div class="bar"><i id="workBar"></i></div>
+        <p id="workStep"></p>
+        <p id="workLive" class="muted"></p>
+        <p id="workTime" class="muted"></p>
+        <p id="workNext" class="muted"></p>
+        <div class="wbtn"><button id="btnStop">Stop</button></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div id="legend"><i style="background:#4FA3FF"></i>bone <i style="background:#F2C94C"></i>cartilage
+    <i style="background:#F2994A"></i>disc <i style="background:#E03131"></i>calcium
+    <label><input type="checkbox" id="c_overlay" checked> show colours</label>
+    <label><select id="window"><option value="soft">soft tissue view</option><option value="bone">bone view</option></select></label></div>
+  <div id="log">Open a CT scan (a DICOM folder, or a .nrrd / .nii.gz / .mha file) to begin. ribprint then finds the bone and cartilage and builds the 3D model by itself. Nothing leaves this computer.</div>
+</footer>
+
+<div id="dialog" hidden><div class="box"><p id="dlgText"></p><input id="dlgInput" spellcheck="false">
+  <div class="row2"><button id="dlgOk" class="primary">OK</button><button id="dlgCancel">Cancel</button></div></div></div>
+
+<script src="/web/viewer_core.js"></script>
+<script src="/web/app.js"></script>
+</body>
+</html>

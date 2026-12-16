@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+# 3D print files and scans are made locally, never committed
+*.stl
+*.dcm
+selftest*.txt

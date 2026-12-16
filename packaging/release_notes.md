@@ -1,0 +1,33 @@
+**New: the 3D model gets the whole window.** The app now has two pages. The **Scan** page has the slices and the settings. Once the model is built, the app moves to the **3D model** page by itself, where the model fills the window. Click to delete, Lasso delete, Undo and Export print files all work there. Press **← Back to scan**, the **Scan** tab or Esc for the slices again, and the **3D model** tab or **Full screen** to come back.
+
+**New: each export gets its own folder.** Export print files now makes a new folder inside the folder you pick, named after the title and the date and time (for example `3D model from CT scan 2026-12-13 19-30`), and puts the 3MF, STLs, viewer.html and report in it. Several exports never mix or overwrite each other. The folder name never uses the scan's file or folder name, because that can hold the patient's name.
+
+**Fixed: ribs looked fatter and rounder in the 3D preview than they really are.** The quick preview builds big scans at half detail, and it used to count a block as bone if any tiny part of it was bone, so every surface sat about 0.6 mm too far out. It now goes by what most of the block holds, so the preview matches the scan and the print files (within about 0.2 mm). Very thin walls, thin cartilage and calcium still always show. The exported print files were already the right size and are unchanged.
+
+**New: one 3MF file for colour prints.** Export now also saves `print_model.3mf`: bone, cartilage (with the spinal discs) and calcium as three separate, named, coloured parts, lined up in place, so Bambu Studio, OrcaSlicer, PrusaSlicer and Cura can give each part its own filament. The shared viewer.html can download it too. In PrusaSlicer, click **Yes** when it asks to load the file as one object with several parts. In Bambu Studio the parts arrive on filament 1: click **Objects**, then pick the filament next to each part. If the model is bigger than your bed, scale the whole model, not single parts, so they stay lined up.
+
+**Test build.** Checked on fake scans only so far, so check every model before printing. Not a medical device.
+
+### Which file do I need?
+
+| Your computer | Download |
+|---|---|
+| Windows 10 or 11 | **ribprint-windows.exe** |
+| Mac with an Apple chip (M1 or newer), macOS 14 or newer | **ribprint-mac.zip** |
+| Linux (64-bit) | **ribprint-linux.tar.gz** |
+
+### Windows
+1. Download **ribprint-windows.exe** and double-click it. There is nothing to install.
+2. Windows may say "Windows protected your PC", because the app is new and not signed yet. Click **More info**, then **Run anyway**.
+3. The window takes 10 to 20 seconds to appear. Double-click only once.
+
+### Mac
+1. Download **ribprint-mac.zip**, double-click it, and drag **ribprint** into Applications.
+2. The first time you open it, macOS blocks it because it isn't signed yet. Go to System Settings > Privacy & Security, scroll down, and click **Open Anyway**.
+
+### Linux
+Run `tar -xzf ribprint-linux.tar.gz && ./ribprint`. It opens in your web browser.
+
+Everything runs on your own computer. Scans are never uploaded.
+
+If the app won't start, the log file says why: Windows `%LOCALAPPDATA%\ribprint\ribprint-log.txt`, Mac `~/Library/Logs/ribprint/ribprint-log.txt`, Linux `~/.cache/ribprint/ribprint-log.txt`.

@@ -1,0 +1,343 @@
+<p align="center"><img src="docs/logo.png" alt="ribprint logo" width="128"></p>
+
+# ribprint
+
+Free, open-source tool that turns a chest or abdomen CT scan into 3D-printable
+models of the rib cage, made for the slipping rib community.
+
+**Status: test builds for Windows, Mac and Linux.** Tested on fake scans and on
+real CTs of five kinds so far (see [What it has been tested on](#what-it-has-been-tested-on)),
+so check every model before printing.
+
+## Download (nothing else to install)
+
+ribprint is one file you download and double-click. You do **not** need Python or
+anything else: everything it needs is packed inside. Click the file for your computer:
+
+| Your computer | Download | How to start it |
+|---|---|---|
+| Windows 10 or 11 | [**ribprint-windows.exe**](https://github.com/LeeOtts/ribprint/releases/download/latest-build/ribprint-windows.exe) | Double-click it. If Windows says "Windows protected your PC", click **More info**, then **Run anyway** (the app isn't signed yet). |
+| Mac with an Apple chip (M1 or newer), macOS 14 or newer | [**ribprint-mac.zip**](https://github.com/LeeOtts/ribprint/releases/download/latest-build/ribprint-mac.zip) | Double-click the zip, drag **ribprint** to Applications, open it. The first time, macOS blocks it: go to System Settings > Privacy & Security and click **Open Anyway**. |
+| Linux (64-bit) | [**ribprint-linux.tar.gz**](https://github.com/LeeOtts/ribprint/releases/download/latest-build/ribprint-linux.tar.gz) | `tar -xzf ribprint-linux.tar.gz && ./ribprint` (opens in your web browser) |
+
+These links always give the newest test build (all the files are on the
+[latest build page](https://github.com/LeeOtts/ribprint/releases/tag/latest-build)).
+
+The app takes 10 to 20 seconds to open, because it unpacks itself first. Double-click
+it only once. Everything runs on your computer; scans are never uploaded.
+
+If it won't start, the log file says why:
+Windows `%LOCALAPPDATA%\ribprint\ribprint-log.txt`,
+Mac `~/Library/Logs/ribprint/ribprint-log.txt`,
+Linux `~/.cache/ribprint/ribprint-log.txt`.
+
+## What you get
+
+Run it on a scan (a DICOM folder, or one `.nrrd`, `.nii.gz` or `.mha` file) and it writes:
+
+| File | What's in it | Suggested print colour |
+|---|---|---|
+| `print_model.3mf` | **everything in one file, as three separate parts** (bone, cartilage and discs, calcium), lined up in place and already named and coloured, so your slicer can give each part its own filament. The easiest file for a colour print. | one filament per part |
+| `bone.stl` | ribs, spine, breastbone | ivory PLA |
+| `cartilage.stl` | costal cartilage **and** spinal discs (same material) | translucent yellow PLA |
+| `calcium.stl` | calcium buildup found inside cartilage or discs | red PLA |
+| `all_parts.stl` | everything, for a one-colour print | |
+| `viewer.html` | one-file 3D viewer to share: turn, zoom, hide parts, download the 3MF or STLs (slightly simplified copies; the files above have full detail) | |
+| `report.json` | what was found and fixed, and places worth checking by hand | |
+
+All parts are life size, in millimetres, and lined up with each other, so a
+multi-colour print lines up in the slicer. Bones you deleted in the app are left out
+of every file.
+
+### Printing in colour with the 3MF
+
+Open `print_model.3mf` in your slicer. It comes in as **one model made of three parts**:
+**Bone**, **Cartilage and discs** and **Calcium buildup**, already in the right place.
+The file suggests a filament for each part: 1 = bone (ivory), 2 = cartilage and discs
+(translucent yellow), 3 = calcium (red). OrcaSlicer, PrusaSlicer and Cura use these.
+Bambu Studio starts every part on filament 1, so there you pick them yourself (below).
+
+- **Bambu Studio**: open the file (double-click it, drag it in, or File > Import). The
+  three named parts arrive on filament 1, because Bambu Studio ignores filament choices
+  saved by other programs. Click **Objects** (next to *Global*, above the settings), open
+  the model with its small arrow, then click the filament number next to **Bone**,
+  **Cartilage and discs** and **Calcium buildup** and pick your ivory, yellow and red.
+- **OrcaSlicer**: open the file (File > Import, or drag it in). Orca adds filaments 1, 2
+  and 3 for you and the parts already use them: set filament 1 to ivory, 2 to translucent
+  yellow and 3 to red. To change a part, click **Objects**, then the filament number
+  next to the part.
+- **PrusaSlicer**: open the file. When it asks *"load as a single object having multiple
+  parts?"*, click **Yes** (No would drop the small parts onto the bed). The parts land on
+  extruders 1, 2 and 3.
+
+If the model is bigger than your bed, scale the whole model (all three parts together),
+not one part, so the parts stay lined up.
+
+A printer with a single nozzle and no colour changer can still print it in one colour,
+or print the bone and the cartilage separately from the STLs.
+
+Checked in Bambu Studio 2.9, OrcaSlicer 2.5, PrusaSlicer 2.7 and UltiMaker Cura 5.14.
+
+## What it fixes automatically
+
+- **Holes from scan noise** in vertebrae and ribs: the soft inside of bones is
+  filled, pinholes are sealed, and real openings (like the spinal canal) are kept.
+- **Thin bone walls**: the breastbone and the front ends of the ribs often have a
+  wall only a pixel thick around dark, fatty marrow. Faint wall that joins clear
+  bone is kept, and the marrow inside is filled, so they print solid instead of
+  turning into cartilage or holes. On scans too noisy for this, the step is skipped.
+- **Gaps in ribs and cartilage**: broken pieces are rejoined end to end when the
+  tissue in the gap is brighter than muscle, i.e. faint bone or cartilage.
+- **Smooth joins**: bone and cartilage (and the discs) share the face where they
+  touch and are smoothed as one surface, so a rib runs straight into its cartilage
+  with no rounded ends or groove, and the parts fit together exactly in a
+  multi-colour print, with no gap or overlap. The smoothing removes the voxel
+  steps without shrinking anything.
+- **Contrast dye in the blood**: on scans where dye was injected (for example a CT
+  angiogram for a blood clot), the heart and big blood vessels are as bright as bone.
+  ribprint tells them apart by their insides and leaves them out, so the model isn't
+  a solid lump in the middle of the chest.
+- **Contrast dye in the bowel** and loose bits deep in the belly are left out, and so
+  are the shoulder blades, collar bones and arm bones (unless you ask to keep them).
+- **Patient details** (name, birth date, ID, hospital) are never copied into any
+  output. `--anonymize-to` makes a cleaned copy of a scan for sharing.
+
+## Use the desktop app
+
+Double-click the app you downloaded (see [Download](#download-nothing-else-to-install)
+above). There is nothing to install first. Then:
+
+1. **Open scan folder** (for example the files copied off the scan CD), or
+   **Open scan file** for a one-file scan (`.nrrd`, `.nii` / `.nii.gz`, `.mha`), as
+   shared online or saved by 3D Slicer. The app then finds bone and cartilage and
+   builds the 3D model by itself. A box shows each step, how far along it is and
+   the time so far (a full scan usually takes 1 to 3 minutes), with a **Stop** button.
+   While bone and cartilage are being found, the top-down view steps up and down
+   through the scan and colours in what has been found so far, so you can watch it.
+   Those colours are only a preview: the finished result replaces them, and if the
+   search is stopped or fails, the slices go back to the last real result. Click or
+   scroll a view to look around yourself while it works.
+   When the model is ready the app moves to the **3D model** page, where the model
+   fills the window. Click to delete, Lasso delete, Undo, Remove loose cartilage
+   specks and Export print files all work there (from the small card on the right,
+   which **Hide panel** tucks away). **← Back to scan**, the **Scan** tab or Esc
+   brings back the slices and settings; **Full screen** above the small 3D view, or
+   the **3D model** tab, goes back to the model.
+2. **Find bone and cartilage** again only if you want other settings: the sliders
+   set how bright bone, cartilage and calcium must be. The shoulder blades, collar
+   bones and arm bones are left out, so the model is the rib cage, spine and
+   breastbone; tick **Shoulder blades, collar bones and arms** to keep them. A yellow
+   box warns about scans the rules don't suit (a grainy, sharpened "lung" series, or
+   a MIP series).
+3. **Touch up** on the front, side and top-down slices: *Paint* or *Erase* bone,
+   cartilage, disc or calcium, or *Delete piece* to remove one bone. Ctrl+Z undoes.
+   Hand edits survive re-running step 2.
+   **Delete a bone in 3D**: press **Click to delete** above the 3D view, point at a
+   bone (it turns red), and click. Only that bone goes: ribprint splits the model into
+   the spine, each rib, the breastbone and any other loose bones (the skeleton is
+   otherwise one joined lump on CT, since each rib touches its vertebra). Cartilage,
+   discs and calcium go one joined piece at a time. Ctrl+Z brings it back.
+   **Lasso delete**: press **Lasso delete**, pick what to remove (cartilage, bone,
+   both, or everything), and draw a loop around it in the 3D view. It is shown in red
+   and you are asked before anything goes; it removes everything of that kind inside
+   the loop, front to back. Ctrl+Z brings it back. **Remove loose cartilage specks**
+   clears tiny cartilage bits that touch no bone.
+4. **Keep this height**: trim the top and bottom of the print. A whole-body scan
+   starts as just the chest; drag the sliders to take in more.
+5. **Update 3D preview** to see your touch-ups in 3D (after a lasso or a speck
+   clean-up it updates by itself), then **Export print files**
+   (`print_model.3mf` with the three coloured parts, the STLs and viewer.html). Each
+   export goes into a new folder of its own inside the folder you pick, named after the
+   title and the date and time (for example `3D model from CT scan 2026-12-13 19-30`),
+   so several exports never mix or overwrite each other. Or save a copy of the scan without patient details to send to someone.
+
+**Dark mode**: the app starts light or dark to match your computer. Press **Dark mode**
+(or **Light mode**) at the top right to switch; it remembers your pick next time. The
+shared viewer.html has the same choice as a small **Dark** / **Light** button on its panel.
+
+Everything runs on your computer; nothing is uploaded.
+
+## For developers: run from the source code
+
+You only need this to change ribprint's code. To just use it, take the
+[download](#download-nothing-else-to-install) instead. Running from the source code
+needs Python 3.10 or newer:
+
+```
+pip install -r requirements.txt
+python -m ribprint.app
+```
+
+Without pywebview (or with `--browser`) the app opens in your web browser instead.
+On Linux the app's own window needs GTK and WebKit (`pip install pywebview[gtk]`).
+
+## Use from the command line (developers)
+
+```
+python -m ribprint SCAN_FOLDER OUTPUT_FOLDER
+```
+
+`SCAN_FOLDER` is the folder of DICOM files (for example copied off the scan CD),
+or a single `.nrrd`, `.nii.gz` or `.mha` file. If a folder holds several series,
+the biggest plain one is used (a sharpened lung or bone series only if there is
+nothing else); see them with `--list`.
+
+Useful options:
+
+- `--region whole`: everything scanned (the default, `chest`, keeps the rib cage height,
+  which is all of a chest CT); `--region lower-ribs`: only the band around ribs 8 to 12
+- `--keep-shoulders`: keep the shoulder blades, collar bones and arm bones
+- `--calcium-hu 200`: calcium sensitivity. Lower finds fainter calcium but may mark plain cartilage
+- `--no-discs`, `--no-calcium`, `--no-viewer`
+- `--scale 0.5`: print at half size
+- `--title "..."`: title shown in the viewer
+- `--anonymize-to FOLDER`: write a copy of the scan with patient details removed, then stop
+
+## What it has been tested on
+
+None of these scans are in this repository, and no patient details from them are
+used anywhere.
+
+| Scan | What it showed |
+|---|---|
+| Fake CT scans made by the tests (`tests/`) | Every build is checked on them: bone holes, cartilage, discs, calcium, thin rib ends, shoulders, bowel dye, joins and patient details. |
+| A public research whole-body CT (3.3 mm slices, arms up, dye in the bowel), the one used in the embodi3d "CT to 3D print" tutorial | Rib cage, cartilage and discs come out well; arms, shoulders and bowel dye are left out. |
+| A volunteer's chest CT, three series from the same scan: thin 0.8 mm, 2 mm, and a sharpened "lung" series | The thin and 2 mm series give nearly the same model (the 2 mm one finds fewer discs). The lung series finds far too much cartilage, so the app warns about it. |
+| A 1 mm chest CT with a sharpened "lung" filter and no dye | Grainy: false cartilage in the side and belly wall muscle. The app warns; clean up with *Lasso delete*. |
+| A 4 mm MIP chest CT with dye in the blood | The dye-filled heart is left out and the spine kept, but some belly organs come out as bone. The app warns about MIP series. |
+| A CT angiogram (dye in the blood, checking for a clot), with a side-view copy | The heart, the lung artery and the aorta (about 750 ml of dye-filled blood) are left out; ribs, cartilage and spine kept. |
+
+The best scan to use is a plain chest or chest-and-belly CT in the soft-tissue
+("standard" or "body") series, with slices 2 mm thick or thinner.
+
+## How it works (no AI needed)
+
+ribprint uses plain rules, no AI model, so the download stays small, it runs on an
+ordinary computer with no graphics card, and every step can be checked.
+
+CT brightness (Hounsfield units) tells tissues apart: bone is above about 200,
+cartilage and discs about 70 to 150, muscle about 40. ribprint smooths the scan to
+calm the noise, finds bone, then looks for cartilage-bright tissue touching bone at
+the front of the chest, and discs as flat pads sandwiched between vertebrae.
+On scans with thick slices a disc is often only one slice tall, so ribprint also
+looks up and down the spine for thin layers darker than the bone above and below
+them, at the spine's centre line.
+On whole-body scans it finds the lungs and only looks for cartilage from a little
+below them to just above them, so arm and thigh bone marrow isn't mistaken for it.
+All the front cartilage is usually one joined piece (often 100 to 200 ml), so only
+pieces thicker than any cartilage (organs) or bigger than 400 ml are left out.
+Thin cartilage blurs fainter, so after finding the clear cartilage (85 HU and up),
+ribprint measures the tissue around it on this scan and adds fainter pieces joined
+to it, down to halfway between the two (never below 65 HU). A cartilage only a few
+mm thick can stay below that on the strong blur all along its length; on clean scans
+ribprint also looks for it on a lightly blurred copy, where it is as bright as any
+other cartilage (grainy scans skip this, as their noise would look like cartilage).
+The front ends of the ribs are hollow, with a wall that can be a pixel thick and
+barely brighter than cartilage, so they used to print as open cups. ribprint keeps
+a pixel that is clearly brighter than the tissue on both sides of it (a thin wall),
+then closes and fills each rib end where it meets its cartilage, never making a ring
+of bone or joining two bones. Thin walls and thin cartilage only count next to the
+skeleton, not next to small loose bright bits such as contrast dye in the bowel.
+Calcium is a bright spot inside cartilage or a disc that isn't part of a rib or
+vertebra.
+Shoulder blades, collar bones and arm bones are told apart by where they sit: ribs
+hug the lungs, while a shoulder blade lies outside the ribs behind and to the side,
+a collar bone runs out from the top of the breastbone around the top of the lungs,
+and the arms are past the sides of the chest. Bone far from the lungs, off to one
+side and in the upper chest marks them, and bone right next to the lungs or in the
+middle (spine, breastbone) marks what stays; where they touch, the bone is split at
+its narrowest point, as at a joint. Anything that reaches the spine is a rib and stays.
+Small loose bright pieces deep in the belly, away from the skeleton and not wrapped
+in cartilage (contrast dye in the bowel, mostly) are left out too, with the
+cartilage-bright bowel wall around them; calcium inside costal cartilage stays.
+On scans with dye in the blood (CT angiograms), the heart chambers and big vessels
+are as bright as bone. They are told apart by their insides: a bone has a bright
+shell and a darker middle, a dye-filled heart chamber is brightest in the middle.
+That rule only runs once a heart-sized pool of this kind is found between the lungs,
+and the aorta beside the spine is then followed by its smooth, even brightness.
+No cartilage is looked for deep inside the rib cage (heart, liver, stomach).
+Every threshold is a setting in `ribprint/segment.py`.
+
+The surfaces (`ribprint/mesh.py`) come from marching cubes on each part. Where bone
+meets cartilage both surfaces cross the same voxel edges, so those points are made
+one; the outside of the model is then smoothed as a single surface with the
+windowed-sinc filter that VTK and 3D Slicer use, the hidden meeting faces among
+themselves, and each part is given back the small volume the smoothing took.
+
+## Known limits
+
+- Calcium fused onto a rib tip or vertebra edge looks like bone on CT and isn't
+  separated automatically. The app's paint tool (step 3) is meant for those.
+- On very noisy scans, cartilage comes out lumpier and thin thoracic discs can be
+  missed, so check the model before printing.
+- On scans with thick slices (3 mm or more), discs are found as thin dark layers
+  in the spine, but the top few in the chest and the lowest one can still be missed.
+- Contrast dye in the bowel is left out when it lies deep in the belly; dye close
+  under the skin or right against a bone can stay. Use *Click to delete* or *Lasso
+  delete* to remove it.
+- If fluid around a lung keeps it away from the ribs, check that no rib piece in the
+  upper back went out with the shoulder blades (tick the shoulders box to compare).
+- Sharpened "lung" series and MIP (maximum intensity) series give too much
+  cartilage, and on a MIP the belly organs can come out as bone. The app warns about
+  both. Use the plain soft-tissue series when there is one, or clean up with
+  *Lasso delete*.
+- Very thin slices (under 1 mm) over the whole chest need a lot of memory: about
+  6 GB while bone and cartilage are found, and about 4 minutes. A computer with 8 GB
+  may struggle; a 2 mm series of the same scan is quicker and gives nearly the same model.
+- MRI is not supported yet.
+- Not a medical device. For understanding and education, not diagnosis.
+
+## Tests
+
+```
+python tests/test_phantom.py
+python tests/test_threemf.py
+python tests/test_app.py
+```
+
+Builds fake chest CTs and checks bone holes, cartilage, discs, calcium, watertight
+STLs, joins that meet flush, the 3MF file, the app's delete, lasso and undo, opening
+`.nrrd` files and that no patient details leak. `make_phantom.py` is
+a simple cage (normal and very noisy, with faint spots); `make_phantom_real.py` is
+shaped like a normal adult rib cage (flat curved ribs, costal margin, breastbone,
+spine T1-L3, optional scoliosis), and with `real_problems=True` adds what made a
+real scan hard: thin-walled breastbone and rib ends with dark marrow, faint
+cartilage joined into one big piece, the liver right behind it, and discs closed
+off by bony rims. `thin_problems=True` adds what was still wrong after that: rib
+ends that are open, faint-walled cups of fatty marrow where they meet their
+cartilage, and a cartilage only 5 mm thick. `shoulders=True` adds shoulder blades
+and collar bones (joined to the breastbone, to each other and by a thin link to a
+rib) and contrast dye in a cartilage-bright bowel wall, all of which must be left out
+without losing any rib. No real patient data is in this repository.
+
+## How the downloads are made
+
+GitHub builds them automatically (`.github/workflows/build.yml`) on Windows, Mac and
+Linux with [PyInstaller](https://pyinstaller.org), which packs Python and every
+library into one file. Each download is then started once with `--self-test`: it
+converts a small fake scan, removes fake patient details and starts the app's local
+server, and the build fails if anything is missing. Every push to `main` builds all
+three and puts them on the
+[latest build page](https://github.com/LeeOtts/ribprint/releases/tag/latest-build)
+(replacing the previous ones), and a tag such as `v0.2.0` also publishes a release. The exact library versions are in
+`packaging/constraints.txt`.
+
+To build one yourself on your own computer:
+
+```
+pip install -r requirements.txt pyinstaller -c packaging/constraints.txt
+pyinstaller packaging/ribprint.spec --noconfirm
+dist/ribprint --self-test result.txt      # Windows: dist\ribprint.exe
+```
+
+## Roadmap
+
+1. Converter engine (done)
+2. Desktop app: open scan, sliders, paint/erase/delete and lasso touch-up, full-screen 3D model, export (done)
+3. Patient viewer `viewer.html` (done)
+4. Public release on GitHub with downloads for Windows, Mac and Linux (test builds working)
+
+## License
+
+[MIT](LICENSE): free for anyone to use, change and share, as long as the license
+notice stays with it.

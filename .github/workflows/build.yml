@@ -1,0 +1,235 @@
+# Tests every change, and builds the one-file downloads for Windows, Mac and Linux.
+#   - Pull requests: run the tests only (Linux, quick).
+#   - Pushes to main (not text-only changes), tags like v0.2.0, and "Run workflow" on
+#     the Actions page: also build all three downloads and start each once with
+#     --self-test, and open the real app window once on Windows and Mac with
+#     --window-test. Builds from main replace the files on the "latest-build" test
+#     release (Releases page); they are also kept on the run for 5 days (Artifacts).
+#   - A tag also publishes a GitHub release with the three files.
+# While the repository is private, builds use the free monthly GitHub Actions
+# minutes (a Mac minute counts as 10), so bundle changes into fewer pushes.
+name: Build downloads
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "sample_output/**", "LICENSE"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  test:
+    name: Tests on fake scans
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            packaging/constraints.txt
+      - name: Install libraries
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c packaging/constraints.txt
+      - name: Converter tests
+        run: python tests/test_phantom.py
+      - name: 3MF print file tests
+        run: python tests/test_threemf.py
+      - name: Desktop app tests
+        run: python tests/test_app.py
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: test
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+          - name: mac
+            os: macos-15
+          - name: linux
+            os: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: write     # to update the "latest-build" test release
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            packaging/constraints.txt
+      - name: Install libraries and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller -c packaging/constraints.txt
+      - name: Build the app
+        run: pyinstaller packaging/ribprint.spec --noconfirm
+
+      # Start each build once on a fake scan. The app has no console window, so it
+      # writes its report to a file.
+      - name: Self-test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $report = Join-Path $PWD "selftest-${{ matrix.name }}.txt"
+          $p = Start-Process -FilePath "dist\ribprint.exe" -ArgumentList "--self-test", "`"$report`"" -Wait -PassThru
+          Write-Output "exit code: $($p.ExitCode)"
+          if (-not (Test-Path $report)) { Write-Output "no report written"; exit 1 }
+          Get-Content $report
+          if (-not (Select-String -Path $report -Pattern "RESULT: PASSED" -SimpleMatch -Quiet)) { exit 1 }
+      - name: Self-test (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          code=0
+          dist/ribprint.app/Contents/MacOS/ribprint --self-test "$PWD/selftest-${{ matrix.name }}.txt" || code=$?
+          cat "selftest-${{ matrix.name }}.txt" || true
+          exit $code
+      - name: Self-test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          code=0
+          dist/ribprint --self-test "$PWD/selftest-${{ matrix.name }}.txt" || code=$?
+          cat "selftest-${{ matrix.name }}.txt" || true
+          exit $code
+
+      # Open the real app window once, as double-clicking the download does, and check
+      # the page loads in it. v0.3.7-v0.3.10 passed the self-test, but their Windows
+      # window crashed as it opened; this catches that before anyone downloads it.
+      # (The Linux download opens in the web browser, so it has no window to test.)
+      - name: Window test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $report = Join-Path $PWD "windowtest-${{ matrix.name }}.txt"
+          $p = Start-Process -FilePath "dist\ribprint.exe" -ArgumentList "--window-test", "`"$report`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(240000)) { Stop-Process -Id $p.Id -Force; Write-Output "the app did not finish within 4 minutes" }
+          Write-Output "exit code: $($p.ExitCode)"
+          if (-not (Test-Path $report)) { Write-Output "no report written: the app closed or crashed before its window loaded"; exit 1 }
+          Get-Content $report
+          if (-not (Select-String -Path $report -Pattern "RESULT: PASSED" -SimpleMatch -Quiet)) { exit 1 }
+      - name: Window test (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          report="$PWD/windowtest-${{ matrix.name }}.txt"
+          dist/ribprint.app/Contents/MacOS/ribprint --window-test "$report" &
+          pid=$!
+          for i in $(seq 240); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          if kill -0 $pid 2>/dev/null; then kill -9 $pid; echo "the app did not finish within 4 minutes"; fi
+          code=0; wait $pid || code=$?
+          echo "exit code: $code"
+          if [ ! -f "$report" ]; then echo "no report written: the app closed or crashed before its window loaded"; exit 1; fi
+          cat "$report"
+          grep -q "RESULT: PASSED" "$report"
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item dist\ribprint.exe out\ribprint-windows.exe
+      - name: Package (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p out
+          ditto -c -k --keepParent dist/ribprint.app out/ribprint-mac.zip
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p out
+          tar -czf out/ribprint-linux.tar.gz -C dist ribprint
+      - name: Show sizes
+        shell: bash
+        run: ls -l out
+
+      # Every build from main replaces the files on one "latest-build" test release, so
+      # there is always one fixed download page. Release files don't count against the
+      # Actions storage quota, which filled up with run artifacts in December 2026.
+      - name: Update the latest-build test release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          ver=$(python -c "import ribprint; print(ribprint.__version__)")
+          notes="Test build of ribprint $ver from commit ${GITHUB_SHA:0:7}. Replaced by every new build from main. Not a medical device."
+          for i in 1 2 3; do
+            if gh release view latest-build > /dev/null 2>&1; then break; fi
+            gh release create latest-build --prerelease --target "$GITHUB_SHA" \
+              --title "Latest test build" --notes "$notes" && break
+            sleep $((i * 10))
+          done
+          git push -f origin "$GITHUB_SHA:refs/tags/latest-build" || true
+          gh release edit latest-build --title "Latest test build ($ver)" --notes "$notes"
+          for i in 1 2 3; do
+            gh release upload latest-build out/* --clobber && exit 0
+            sleep $((i * 10))
+          done
+          exit 1
+      - uses: actions/upload-artifact@v6
+        continue-on-error: true      # a full storage quota must not fail a good build
+        with:
+          name: ribprint-${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 5
+      - uses: actions/upload-artifact@v6
+        if: always()
+        continue-on-error: true
+        with:
+          name: selftest-${{ matrix.name }}
+          path: |
+            selftest-${{ matrix.name }}.txt
+            windowtest-${{ matrix.name }}.txt
+          if-no-files-found: ignore
+          retention-days: 5
+
+  release:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: ribprint-*
+          merge-multiple: true
+          path: out
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l out
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --prerelease \
+              --title "ribprint ${TAG#v} (test build)" --notes-file packaging/release_notes.md
+          fi

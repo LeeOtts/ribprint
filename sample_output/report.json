@@ -1,0 +1,95 @@
+{
+  "method": "threshold",
+  "scale": 1.0,
+  "noise_hu": 27.7,
+  "spinal_discs_found": 11,
+  "calcium_spots_found": 6,
+  "calcium_ml": 0.51,
+  "gaps_repaired": {
+    "bone": 0,
+    "cartilage": 3
+  },
+  "loose_cartilage_to_check": [],
+  "settings": {
+    "denoise": false,
+    "smooth_mm": 1.0,
+    "bone_hu": 200,
+    "bone_low_hu": 0.0,
+    "bone_close_mm": 1.5,
+    "fill_marrow": true,
+    "max_hole_mm2": 2500.0,
+    "hole_min_hu": 90.0,
+    "min_bone_ml": 0.3,
+    "bridge_bone_mm": 12.0,
+    "bridge_bone_hu": 120.0,
+    "cart_smooth_mm": 3.0,
+    "cart_edge_smooth_mm": 1.0,
+    "cart_edge_band_mm": 2.5,
+    "cart_lo_hu": 85,
+    "cart_hi_hu": 200,
+    "min_cart_ml": 0.05,
+    "max_cart_piece_ml": 40.0,
+    "cart_touch_mm": 4.0,
+    "bone_edge_mm": 1.5,
+    "cart_break_mm": 1.0,
+    "bridge_cart_mm": 12.0,
+    "bridge_cart_hu": 65.0,
+    "find_discs": true,
+    "disc_lo_hu": 55.0,
+    "disc_hi_hu": 200.0,
+    "disc_max_height_mm": 16.0,
+    "disc_min_width_mm": 18.0,
+    "disc_min_ml": 0.5,
+    "disc_cut_mm": 2.0,
+    "find_calcium": true,
+    "calc_hu": 200,
+    "calc_peak_hu": 300,
+    "calc_embed_frac": 0.5,
+    "calc_max_piece_ml": 5.0,
+    "calc_min_ml": 0.005,
+    "disc_min_fill": 0.3
+  },
+  "parts": {
+    "bone": {
+      "file": "bone.stl",
+      "triangles": 396300,
+      "watertight": true,
+      "volume_ml": 701.2,
+      "size_mm": [
+        282.6,
+        215.7,
+        340.0
+      ],
+      "pieces": 14
+    },
+    "cartilage": {
+      "file": "cartilage.stl",
+      "triangles": 92728,
+      "watertight": true,
+      "volume_ml": 85.4,
+      "size_mm": [
+        251.2,
+        171.7,
+        307.7
+      ],
+      "pieces": 26
+    },
+    "calcium": {
+      "file": "calcium.stl",
+      "triangles": 776,
+      "watertight": true,
+      "volume_ml": 0.2,
+      "size_mm": [
+        136.0,
+        8.5,
+        41.7
+      ],
+      "pieces": 6
+    }
+  },
+  "viewer_faces": {
+    "bone": 300000,
+    "cartilage": 92728,
+    "calcium": 776
+  }
+}
