@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import update_check
 from .session import Busy, Session
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -40,20 +41,31 @@ def settings_path() -> Path:
     return base / "ribprint" / "settings.json"
 
 
-SETTINGS_ALLOWED = {"theme": {"auto", "light", "dark"}}
+SETTINGS_ALLOWED = {"theme": {"auto", "light", "dark"},
+                    "update_check": {"on", "off"},       # look for a newer version at start-up
+                    "skip_version": update_check.parse_version}   # "don't remind me about 0.3.21"
+
+
+def _ok_setting(k, v) -> bool:
+    rule = SETTINGS_ALLOWED.get(k)
+    if rule is None:
+        return False
+    if callable(rule):
+        return isinstance(v, str) and rule(v) is not None
+    return v in rule
 
 
 def load_settings() -> dict:
     try:
         d = json.loads(settings_path().read_text(encoding="utf-8"))
-        return {k: v for k, v in d.items() if k in SETTINGS_ALLOWED and v in SETTINGS_ALLOWED[k]}
+        return {k: v for k, v in d.items() if _ok_setting(k, v)}
     except Exception:
         return {}
 
 
 def save_settings(new: dict) -> dict:
     d = load_settings()
-    d.update({k: v for k, v in new.items() if k in SETTINGS_ALLOWED and v in SETTINGS_ALLOWED[k]})
+    d.update({k: v for k, v in new.items() if _ok_setting(k, v)})
     try:
         f = settings_path()
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -69,6 +81,32 @@ class App:
         self.token = secrets.token_urlsafe(24)
         self.preview_parts = None
         self.window = None          # pywebview window, when running as a desktop window
+        self._update = None         # newer-version check, done at most once per run
+        self._update_lock = threading.Lock()
+
+    def update_info(self) -> dict:
+        """Is a newer ribprint out? Asks GitHub once per run, only if the user
+        hasn't turned it off; runs in its own request thread, so a slow or missing
+        network never holds up a scan. A version the user chose to skip isn't shown."""
+        prefs = load_settings()
+        if prefs.get("update_check") == "off":
+            return {"newer": False, "off": True}
+        with self._update_lock:
+            if self._update is None:
+                self._update = update_check.check(True)
+            res = dict(self._update)
+        if res.get("newer") and prefs.get("skip_version") == res.get("version"):
+            res["newer"] = False
+        return res
+
+    def open_release_page(self) -> bool:
+        """Open the newer version's release page in the web browser. Only a page
+        this app built itself (see update_check), never a link from elsewhere."""
+        u = (self._update or {}).get("url") or ""
+        if not u.startswith(update_check.PAGE_URL):
+            return False
+        import webbrowser
+        return bool(webbrowser.open(u))
 
     # folder or file picker: native dialog in the app window, else a helper process with tkinter
     def pick_folder(self, title="Choose a folder", files=False):
@@ -152,6 +190,8 @@ def make_handler(app: App):
             try:
                 if u.path == "/api/settings":
                     return self._json(load_settings())
+                if u.path == "/api/update":
+                    return self._json(app.update_info())
                 if u.path == "/api/status":
                     return self._json(S.status())
                 if u.path == "/api/info":
@@ -179,6 +219,8 @@ def make_handler(app: App):
                 p = u.path
                 if p == "/api/settings":
                     return self._json(save_settings(data if isinstance(data, dict) else {}))
+                if p == "/api/open_release":
+                    return self._json({"opened": app.open_release_page()})
                 if p == "/api/pick_folder":
                     res = app.pick_folder(data.get("title", "Choose a folder"), files=bool(data.get("files")))
                     return self._json({"folder": res, "available": res is not None})

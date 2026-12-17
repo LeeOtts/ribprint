@@ -769,6 +769,37 @@ api("settings").then(s => { if (s && s.theme) { themeChoice = s.theme; applyThem
   } catch (e) { setLog(e.message, true); }
 })();
 
+// ---------- "a newer version is out" note ----------
+// A quiet look at GitHub's list of ribprint versions, a few seconds after start-up.
+// It never interrupts: no pop-up box, nothing changes, and any problem just means no note.
+let updateInfo = null;
+async function lookForUpdate() {
+  try {
+    updateInfo = await api("update");
+    if (updateInfo.current) $("#aboutVersion").textContent = "This is ribprint " + updateInfo.current + ".";
+    if (!updateInfo.newer) return;
+    $("#updateText").textContent = "ribprint " + updateInfo.version + " is out (you have " + updateInfo.current + ").";
+    $("#updateText").title = "To update, download it again from the download page. Your settings stay as they are.";
+    $("#updateNote").hidden = false;
+  } catch (_) { /* offline or turned off: say nothing */ }
+}
+setTimeout(lookForUpdate, 3000);
+$("#btnUpdateGet").onclick = () => {
+  api("open_release", {}).then(r => {
+    if (!r.opened) setLog("Couldn't open the web browser. The download page is github.com/LeeOtts/ribprint/releases", true);
+  }).catch(() => {});
+};
+$("#btnUpdateClose").onclick = () => { $("#updateNote").hidden = true; };
+$("#btnUpdateSkip").onclick = () => {
+  $("#updateNote").hidden = true;
+  if (updateInfo && updateInfo.version) api("settings", { skip_version: updateInfo.version }).catch(() => {});
+};
+api("settings").then(s => { $("#c_updates").checked = !(s && s.update_check === "off"); }).catch(() => {});
+$("#c_updates").onchange = e => {
+  api("settings", { update_check: e.target.checked ? "on" : "off" }).catch(() => {});
+  if (!e.target.checked) $("#updateNote").hidden = true;
+};
+
 // ---------- About: safety note and the licenses of everything packed in ----------
 $("#btnAbout").onclick = async () => {
   $("#about").hidden = false; $("#btnAboutClose").focus();

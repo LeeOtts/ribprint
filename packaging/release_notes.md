@@ -1,3 +1,5 @@
+**New: the app tells you when a newer version is out.** A few seconds after it starts, ribprint asks GitHub for the list of ribprint versions. If there is a newer one, a small note at the bottom right says so, with a button to the download page. It never stops or interrupts anything, and if you're offline it says nothing. Nothing about you, your computer or your scans is sent. Turn it off in the About box ("Check for a newer version when ribprint starts"), or press "Skip this version" to stop hearing about one version.
+
 **Fixed: a delete could take found cartilage you never clicked.** Painting tissue into a gap (say between a rib's cartilage and the breastbone) joined them into one piece, so deleting near there removed the found cartilage too. Painted tissue is now always its own piece. Erasing across a piece also splits it properly now, so a delete takes only the half you click.
 
 **Fixed: "Click to delete" stayed on after going back to the slices,** where it works as Delete piece, so a click meant to move to a spot deleted whatever was under it. Both pages now start in Look mode.

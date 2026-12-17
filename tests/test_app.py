@@ -353,6 +353,68 @@ def test_theme_setting_is_remembered():
             del os.environ["RIBPRINT_SETTINGS"]
 
 
+def test_update_check():
+    """The newer-version note: picks the newest numbered or latest-build version,
+    never treats drafts or odd tags as versions, links only to a page it builds,
+    sends no request when turned off, and fails quietly when offline."""
+    import json
+    import urllib.request
+    from ribprint.app import server as srv
+    from ribprint.app import update_check as uc
+    rel = [{"tag_name": "latest-build", "name": "Latest test build (0.3.25)", "prerelease": True},
+           {"tag_name": "v0.3.22", "name": "ribprint 0.3.22", "prerelease": True},
+           {"tag_name": "v9.9.9", "draft": True},
+           {"tag_name": "v0.4.0-beta", "name": "odd"},
+           {"tag_name": "evil", "name": "(99.0)", "html_url": "https://example.com/x"}]
+    r = uc.compare(rel, "0.3.21")
+    assert r["newer"] and r["version"] == "0.3.25" and r["url"] == uc.PAGE_URL + "latest-build", r
+    assert uc.compare(rel[1:], "0.3.21")["url"] == uc.PAGE_URL + "v0.3.22"
+    assert not uc.compare(rel, "0.3.25")["newer"]
+    assert not uc.compare(rel, "0.10.0")["newer"]          # 10 > 3, not text order
+    assert uc.compare([{"tag_name": "v0.10.0"}], "0.9.9")["newer"]
+    for junk in (None, {}, "x", [1, None, {"tag_name": 5}]):
+        assert not uc.compare(junk, "0.3.21")["newer"]
+
+    calls = []
+    real_fetch = uc.fetch_releases
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["RIBPRINT_SETTINGS"] = os.path.join(tmp, "settings.json")
+        try:
+            def offline(*a, **k):
+                calls.append(1)
+                raise OSError("no network")
+            uc.fetch_releases = offline
+            assert uc.check(True)["newer"] is False and calls        # offline: quiet
+            calls.clear()
+            srv.save_settings({"update_check": "off"})
+            app = srv.App()
+            httpd, url = srv.start(app, 0)
+            base = url.split("/?")[0]
+
+            def get(path, body=None):
+                req = urllib.request.Request(base + path, headers={"X-Ribprint-Key": app.token,
+                                             "Content-Type": "application/json"},
+                                             data=None if body is None else json.dumps(body).encode())
+                return json.loads(urllib.request.urlopen(req, timeout=10).read())
+            assert get("/api/update")["newer"] is False and not calls    # off: no request at all
+            assert get("/api/open_release", {}) == {"opened": False}
+            uc.fetch_releases = lambda *a, **k: rel
+            get("/api/settings", {"update_check": "on", "skip_version": "not a version"})
+            assert "skip_version" not in srv.load_settings()
+            info = get("/api/update")
+            assert info["newer"] and info["version"] == "0.3.25"
+            get("/api/settings", {"skip_version": "0.3.25"})
+            assert get("/api/update")["newer"] is False                  # skipped
+            app._update = {"newer": True, "url": "https://example.com/bad"}
+            assert app.open_release_page() is False                      # only our own pages
+            httpd.shutdown()
+        finally:
+            uc.fetch_releases = real_fetch
+            del os.environ["RIBPRINT_SETTINGS"]
+    page = (srv.WEB / "app.html").read_text(encoding="utf-8")
+    assert 'id="updateNote"' in page and 'id="c_updates"' in page
+
+
 def test_preview_keeps_true_thickness():
     """The quick preview halves big scans. Ribs must keep their real thickness there
     (filling a coarse voxel when any fine voxel was bone made them ~1.3 mm fatter),
@@ -567,6 +629,7 @@ if __name__ == "__main__":
     test_app_flow()
     test_open_nrrd_file()
     test_theme_setting_is_remembered()
+    test_update_check()
     test_preview_keeps_true_thickness()
     print(f"App test passed ({time.time() - t:.0f}s)")
 

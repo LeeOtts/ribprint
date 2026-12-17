@@ -134,6 +134,11 @@
   <button id="btnAbout" title="About ribprint, safety and licenses">Not a medical device · About</button>
 </footer>
 
+<div id="updateNote" hidden role="status"><span id="updateText"></span>
+  <button id="btnUpdateGet" class="primary" title="Open the download page in your web browser">Download page</button>
+  <button id="btnUpdateSkip" title="Don't mention this version again">Skip this version</button>
+  <button id="btnUpdateClose" title="Hide this note until next time" aria-label="Hide">×</button></div>
+
 <div id="dialog" hidden><div class="box"><p id="dlgText"></p><input id="dlgInput" spellcheck="false">
   <div class="row2"><button id="dlgOk" class="primary">OK</button><button id="dlgCancel">Cancel</button></div></div></div>
 
@@ -146,6 +151,9 @@
     or a moving ultrasound can show what a still scan can't. A gap in the model's cartilage can also be faint
     cartilage the scan didn't pick up, so check marked spots against the slices.</p>
   <p>Your scan stays on this computer. Nothing is uploaded.</p>
+  <p><label><input type="checkbox" id="c_updates" checked> Check for a newer version when ribprint starts.</label>
+    <span class="muted">It only asks GitHub for the list of ribprint versions. Nothing about you, this computer or your scans is sent.</span>
+    <span id="aboutVersion" class="muted"></span></p>
   <p>ribprint is free and open source (MIT license). It is built with other open-source software, whose licenses are below.</p>
   <pre id="aboutLic" tabindex="0">Loading…</pre>
   <div class="row2"><button id="btnAboutClose" class="primary">Close</button></div></div></div>

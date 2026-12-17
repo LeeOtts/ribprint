@@ -188,6 +188,14 @@ shared viewer.html has the same choice as a small **Dark** / **Light** button on
 
 Everything runs on your computer; nothing is uploaded.
 
+**New versions**: a few seconds after it starts, the app makes one plain request to
+GitHub for the list of ribprint versions, and if a newer one is out a small note at the
+bottom right links to the download page. That request carries nothing about you, your
+computer or your scans (not even which version you have), it never interrupts a scan,
+and if you're offline you won't notice it. To turn it off, open **About** at the bottom
+right and untick **Check for a newer version when ribprint starts**. There's no
+automatic update: you download the new version yourself.
+
 ## For developers: run from the source code
 
 You only need this to change ribprint's code. To just use it, take the
