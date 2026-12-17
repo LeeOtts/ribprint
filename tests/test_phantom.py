@@ -399,7 +399,51 @@ def test_joins_meet_flush(verbose=False):
     assert len(viewer.split_creases(ball).vertices) == len(ball.vertices)
 
 
+def test_slipping_rib_gaps(verbose=False):
+    """Slipping rib: a rib-9 cartilage that has come apart (muscle in a ~6 mm gap) must
+    stay apart, never be joined. Faint cartilage elsewhere is joined by default, and
+    every join is listed; with joining off the same spots are listed as gaps left open
+    and the cartilage isn't changed there."""
+    vol, truth = make_phantom.build(return_truth=True, defects=True, slipping_rib=True)
+    _cut, end_a, end_b = make_phantom.slipping_rib_cut()
+
+    def vox(p):
+        return (int(round(p[2] / make_phantom.SZ)), int(round(p[1] / make_phantom.SY + make_phantom.NY / 2)),
+                int(round(p[0] / make_phantom.SX + make_phantom.NX / 2)))
+    on = segment.segment(vol, SP)
+    off = segment.segment(vol, SP, segment.Settings(join_cart_gaps=False))
+    for m in (on, off):
+        lab = ndi.label(m["cartilage"], np.ones((3, 3, 3)))[0]
+        a, b = lab[vox(end_a)], lab[vox(end_b)]
+        assert a > 0 and a != b, (a, b)            # found, and the two ends not joined
+    joins = on["repairs"]["cartilage"]
+    assert joins and off["repairs"]["cartilage"] == []
+    assert [g["from_voxel"] for g in off["cartilage_gaps_open"]] == [g["from_voxel"] for g in joins]
+    extra_off = (off["cartilage"] & ~on["cartilage"]).sum()
+    assert extra_off < 0.01 * on["cartilage"].sum(), extra_off
+    if verbose:
+        print(f"slipping rib: ends apart; {len(joins)} faint spot(s) joined, or listed as open when joining is off")
+
+
+def test_cartilage_joins_one_bone_only():
+    """A loose cartilage piece between two ribs joins the nearer one only: joining
+    it to both would tie two ribs together."""
+    from ribprint import repair
+    shape, sp = (30, 30, 80), (1.0, 1.0, 1.0)
+    hu = np.full(shape, 90.0, np.float32)          # brighter than muscle all along
+    bone = np.zeros(shape, bool)
+    bone[10:20, 10:20, 2:12] = True                # rib A
+    bone[10:20, 10:20, 60:75] = True               # rib B
+    cart = np.zeros(shape, bool)
+    cart[12:18, 12:18, 19:52] = True               # 7 mm from A, 8 mm from B
+    out, joins = repair.bridge_gaps(cart, hu, sp, 12.0, 65.0, other=bone)
+    assert len(joins) == 1 and joins[0]["to"] == "bone" and joins[0]["to_voxel"][2] < 15, joins
+    assert out[:, :, 13:18].any() and not out[:, :, 53:59].any()      # joined to A only
+
+
 if __name__ == "__main__":
+    test_cartilage_joins_one_bone_only()
+    test_slipping_rib_gaps(verbose=True)
     test_contrast_blood_left_out(verbose=True)
     test_joins_meet_flush(verbose=True)
     test_warnings_and_series_choice()

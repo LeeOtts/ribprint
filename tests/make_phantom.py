@@ -55,9 +55,27 @@ def rib_path(side, z0, th0, th1, zdrop, n=300, rx=118, ry=78):
     return np.stack([x, y, z], 1), th
 
 
-def build(seed=0, return_truth=False, defects=False, noise_sd=18.0, calcium=True):
+def slipping_rib_cut(half_mm=3.0):
+    """Where the slipping-rib phantom's right rib-9 cartilage has come apart: a mask
+    of the cut band (about 6 mm long) and the mm (x, y, z) points just either side."""
+    z0 = 285 - 8 * 17
+    pts, _ = rib_path(1, z0, 0.22, 0.72 * np.pi, 55)
+    c, th = rib_path(1, 0, 0.72 * np.pi, 0.90 * np.pi, 0, n=200)
+    c[:, 2] = pts[-1, 2] + 22 * (th - 0.72 * np.pi) / (0.18 * np.pi)
+    mid, t = c[60], c[61] - c[59]
+    t /= np.linalg.norm(t)
+    Z, Y, X = grid()
+    rel = np.stack([X - mid[0], Y - mid[1], Z - mid[2]], -1)
+    along = rel @ t
+    cut = (np.abs(along) < half_mm) & (np.linalg.norm(rel, axis=-1) < 9.0)
+    return cut, mid - (half_mm + 4) * t, mid + (half_mm + 4) * t
+
+
+def build(seed=0, return_truth=False, defects=False, noise_sd=18.0, calcium=True, slipping_rib=False):
     """noise_sd: CT noise in HU. ~15-25 is a normal-dose scan; 50-70 is a
-    low-dose or thick-body scan, where thresholds start leaving holes."""
+    low-dose or thick-body scan, where thresholds start leaving holes.
+    slipping_rib: the right rib-9 cartilage comes apart, with muscle in a ~6 mm gap
+    (as in slipping rib syndrome): a real separation that must never be joined."""
     rng = np.random.default_rng(seed)
     Z, Y, X = grid()
     vol = np.full((NZ, NY, NX), -1000.0, np.float32)
@@ -133,6 +151,9 @@ def build(seed=0, return_truth=False, defects=False, noise_sd=18.0, calcium=True
                 faint = np.zeros_like(vol)
                 paint_tube(faint, seg, 4.9, 1)
                 vol[faint > 0] = np.where(truth[faint > 0] == 2, 72, vol[faint > 0])
+    if slipping_rib:
+        cut = slipping_rib_cut()[0] & (truth == 2)
+        vol[cut], truth[cut] = 45, 0
     # Scanners blur a little (about 1 mm), which dims thin bone shells.
     vol = ndi.gaussian_filter(vol, [0.6 / SZ, 0.6 / SY, 0.6 / SX])
     # CT noise is grainy rather than pixel-by-pixel: blur white noise a little,

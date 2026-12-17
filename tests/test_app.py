@@ -183,11 +183,15 @@ def test_app_flow():
         assert s.range_by_hand
         got = {}
         s.preview(lambda parts: got.update(parts={p["name"]: p for p in parts})); wait(s)
-        assert set(got["parts"]) == {"bone", "cartilage", "calcium"}
+        assert set(got["parts"]) - {"joins"} == {"bone", "cartilage", "calcium"}   # + marks where gaps were joined
+        assert ("joins" in got["parts"]) == bool(s.extra["cartilage_joins"])
         # every triangle of the 3D preview knows which bone it belongs to, so a click can delete it
         import base64, gzip
         names = s.preview_info["names"]
         for name, part in got["parts"].items():
+            if name == "joins":
+                assert "ids" not in part           # a mark, not a bone: can't be clicked away
+                continue
             ids = np.frombuffer(gzip.decompress(base64.b64decode(part["ids"])), np.uint32)
             assert (ids > 0).mean() > 0.99, name
             kinds = {names[i] for i in set(ids.tolist()) if i}
@@ -440,12 +444,52 @@ def test_old_model_not_served_after_opening_another_scan():
         httpd.shutdown()
 
 
+def test_gap_marks_show_but_never_print():
+    """Where cartilage was joined across a gap, or a gap was left open, the 3D preview
+    shows a mark at that spot, but the marks never go into the print files."""
+    import json
+    import zipfile
+    from ribprint import scan_io
+    from ribprint.app.session import NO_EDIT
+    s = Session()
+    s.scan = scan_io.Scan(hu=np.zeros((40, 40, 60), np.float32), spacing=(1.0, 1.0, 1.0), origin=(0, 0, 0))
+    s.auto = np.zeros((40, 40, 60), np.uint8)
+    s.auto[10:30, 10:30, 5:20] = 1                     # a block of bone
+    s.auto[15:25, 15:25, 26:50] = 2                    # cartilage, 6 voxels away
+    s.edits = np.full(s.auto.shape, NO_EDIT, np.uint8)
+    s.z_range, s.settings = (0, 40), seg.Settings()
+    join = {"gap_mm": 6.0, "to": "bone", "from_voxel": [20, 20, 26], "to_voxel": [20, 20, 20]}
+    s.extra = {"cartilage_joins": [join], "cartilage_gaps_open": [dict(join, from_voxel=[20, 20, 49])]}
+    got = []
+    s.preview(got.append)
+    wait(s)
+    parts = {p["name"]: p for p in got[0]}
+    assert set(parts) == {"bone", "cartilage", "joins", "gaps"}, set(parts)
+    assert "ids" not in parts["joins"]                 # a mark can't be clicked away as a bone
+    off, shift = s._screen
+    mid = ((np.array([20, 20, 23.0]) - off) * 1.0)[::-1] + shift
+    marks = s._gap_marks()
+    assert np.abs(marks["joins"].bounds.mean(0) - mid).max() < 0.5      # drawn at the gap
+    with tempfile.TemporaryDirectory() as tmp:
+        s.export(tmp, "marks test")
+        wait(s)
+        out = s.job["result"]["folder"]
+        files = os.listdir(out)
+        assert not any("join" in f or "gap" in f for f in files), files
+        with zipfile.ZipFile(os.path.join(out, "print_model.3mf")) as z:
+            model = b"".join(z.read(n) for n in z.namelist())
+        assert b"check here" not in model and b"joined across" not in model.lower()
+        rep = json.load(open(os.path.join(out, "report.json")))
+        assert rep["cartilage_joins"] == [join] and len(rep["cartilage_gaps_open"]) == 1
+
+
 if __name__ == "__main__":
     t = time.time()
     test_picks_soft_tissue_series()
     test_list_series_skips_unreadable_header()
     test_empty_preview_says_so()
     test_old_model_not_served_after_opening_another_scan()
+    test_gap_marks_show_but_never_print()
     test_app_flow()
     test_open_nrrd_file()
     test_theme_setting_is_remembered()

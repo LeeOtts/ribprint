@@ -104,7 +104,18 @@ def bridge_gaps(mask: np.ndarray, hu_s: np.ndarray, spacing, max_gap_mm: float,
         touching = set(np.unique(lab[near_other & mask]).tolist()) - {0}
     out = mask.copy()
     bridges = []
+
+    def paint(ia, ib, p0, p1, gap):
+        r = radius_at(ia, p0)
+        if ib > 0:
+            r = min(r, radius_at(ib, p1))
+        _paint_segment(out, p0, p1, r, spacing)
+        bridges.append({"gap_mm": round(gap, 1), "to": "bone" if ib < 0 else "cartilage",
+                        "from_voxel": [int(round(v)) for v in (p0 / np.array(spacing))],
+                        "to_voxel": [int(round(v)) for v in (p1 / np.array(spacing))]})
+
     for a_idx, (ia, pa, ta, ra) in enumerate(pieces):
+        to_bone = None           # a piece joins at most ONE bone (the nearest), or it would tie ribs together
         for ib, pb, tb, rb in targets:
             if ib > 0 and ib <= ia:
                 continue
@@ -124,13 +135,13 @@ def bridge_gaps(mask: np.ndarray, hu_s: np.ndarray, spacing, max_gap_mm: float,
             u = (p1 - p0) / max(np.linalg.norm(p1 - p0), 1e-6)
             if not _faces_gap(pa, p0, u) or (ib > 0 and not _faces_gap(pb, p1, -u)):
                 continue                         # side by side, not a broken end
-            r = radius_at(ia, p0)
-            if ib > 0:
-                r = min(r, radius_at(ib, p1))
-            _paint_segment(out, p0, p1, r, spacing)
-            bridges.append({"gap_mm": round(gap, 1),
-                            "from_voxel": [int(round(v)) for v in (p0 / np.array(spacing))],
-                            "to_voxel": [int(round(v)) for v in (p1 / np.array(spacing))]})
+            if ib < 0:
+                if to_bone is None or gap < to_bone[-1]:
+                    to_bone = (ib, p0, p1, gap)
+                continue
+            paint(ia, ib, p0, p1, gap)
+        if to_bone is not None:
+            paint(ia, *to_bone)
     return out, bridges
 
 

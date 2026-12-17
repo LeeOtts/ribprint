@@ -132,3 +132,4 @@ body.page-view .vbtn button, body.page-view .vbtn select { font-size:12.5px; pad
 #about .box { background:var(--card); color:var(--ink); border-radius:10px; padding:16px; width:min(680px, 92vw); max-height:88vh; overflow:auto; }
 #about h2 { margin:0 0 8px; font-size:16px; }
 #about pre { max-height:36vh; overflow:auto; white-space:pre-wrap; font-size:11px; background:var(--field); border:1px solid var(--line); border-radius:6px; padding:8px; }
+.vbtn button#btnMarks.on { background:#2F9BFF; color:#fff; border-color:#2F9BFF; }

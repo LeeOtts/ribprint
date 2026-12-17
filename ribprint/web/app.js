@@ -241,7 +241,11 @@ async function afterJob(s) {
     if (out.shoulders_ml > 0) gone.push("the shoulder blades, collar bones and arms");
     if (out.contrast_ml > 0) gone.push(`blood made bright by contrast dye (heart and big blood vessels, ${Math.round(out.contrast_ml)} ml)`);
     if (out.dye_ml > 0) gone.push("contrast dye in the bowel");
-    st.summary = `Found ${x.discs ?? 0} spinal discs and ${x.calcium_spots ?? 0} calcium spot(s), and repaired ${gaps} gaps.` +
+    const joins = (x.cartilage_joins || []).length, open = (x.cartilage_gaps_open || []).length;
+    const marks = (joins ? ` ${joins} cartilage gap(s) were joined (blue balls in 3D).` : "") +
+      (open ? ` ${open} short cartilage gap(s) were left open (pink balls in 3D).` : "") +
+      (joins || open ? " Check those spots on the slices: a gap can be real, or faint cartilage the scan didn't show." : "");
+    st.summary = `Found ${x.discs ?? 0} spinal discs and ${x.calcium_spots ?? 0} calcium spot(s), and repaired ${gaps} gaps.` + marks +
       (gone.length ? ` Left out ${gone.join(" and ")}.` : "") + (x.chest_only ? " Kept the chest height." : "");
     setLog(st.summary + " Check the slices and touch up anything that's off.");
     showNotice(x.warnings || []);
@@ -490,6 +494,9 @@ async function show3d(r, keepCamera) {
     $("#c3d").addEventListener("pointerleave", () => { viewer3d.highlight(0); enable(); });
   }
   await viewer3d.setParts(r.parts, keepCamera); had3d = true;
+  const marks = viewer3d.parts.filter(p => p.name === "joins" || p.name === "gaps");
+  $("#btnMarks").hidden = !marks.length;
+  $("#btnMarks").classList.toggle("on", marks.some(p => p.visible));
   pieces3d = { gen: r.gen ?? -1, names: r.names || [], ml: r.ml || [] };
 }
 function hover3d(e) {
@@ -619,7 +626,7 @@ const findSettings = () => ({ settings: {
   bone_hu: +$("#s_bone").value, cart_lo_hu: +$("#s_cart").value,
   calc_hu: +$("#s_calc").value, calc_peak_hu: +$("#s_calc").value + 100,
   find_discs: $("#c_discs").checked, find_calcium: $("#c_calc").checked,
-  keep_shoulders: $("#c_shoulders").checked } });
+  keep_shoulders: $("#c_shoulders").checked, join_cart_gaps: $("#c_join").checked } });
 $("#btnFind").onclick = () => { chain = [["preview", {}]]; st.goView = true; start("find", findSettings); };
 async function undo() {
   if (st.busy) return;
@@ -657,6 +664,12 @@ function rangeChanged() {
 $("#s_lo").addEventListener("input", rangeChanged); $("#s_hi").addEventListener("input", rangeChanged);
 $("#btnPreview").onclick = () => { if (st.page === "scan") st.goView = true; start("preview", {}); };
 $$(".vbtn button[data-v]").forEach(b => b.onclick = () => viewer3d && viewer3d.setView(b.dataset.v));
+$("#btnMarks").onclick = () => {
+  const marks = viewer3d ? viewer3d.parts.filter(p => p.name === "joins" || p.name === "gaps") : [];
+  const show = !marks.some(p => p.visible);
+  for (const p of marks) p.visible = show;
+  $("#btnMarks").classList.toggle("on", show); viewer3d && viewer3d.draw();
+};
 $("#btnExport").onclick = async () => {
   const folder = await chooseFolder("Choose where to save the print files (each export gets a new folder inside it)");
   if (folder) start("export", { folder, title: $("#title").value, scale: +$("#s_scale").value / 100 });

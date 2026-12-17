@@ -79,6 +79,8 @@ class Settings:
     cart_break_mm: float = 1.0      # opening radius that cuts thin bridges into muscle
     bridge_cart_mm: float = 12.0    # join cartilage pieces across gaps up to this long...
     bridge_cart_hu: float = 65.0    # ...if the gap is brighter than muscle
+    join_cart_gaps: bool = True     # False: leave those gaps open and only list them (a gap can be
+                                    #    the very thing a slipping-rib patient needs to see)
     cart_thin_max_ml: float = 8.0   # a cartilage only a few mm thick never reaches cart_lo_hu on the strong
                                     # blur. It still counts if it does on the light one (cart_edge_smooth_mm)
                                     # and touches bone: pieces up to this size (0 = off)...
@@ -1597,11 +1599,16 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
     if s.bridge_bone_mm > 0:
         bone, repairs["bone"] = repair.bridge_gaps(bone, hu_b, spacing, s.bridge_bone_mm, s.bridge_bone_hu)
         show(bone=bone, cartilage=cart)
+    gaps_open = []      # gaps that could have been joined but were left open, as asked
     if s.bridge_cart_mm > 0:
-        cart, repairs["cartilage"] = repair.bridge_gaps(cart, hu_e, spacing, s.bridge_cart_mm,
-                                                        s.bridge_cart_hu, other=bone)
-        cart &= ~bone
-        show(bone=bone, cartilage=cart)
+        joined, found = repair.bridge_gaps(cart, hu_e, spacing, s.bridge_cart_mm, s.bridge_cart_hu, other=bone)
+        if s.join_cart_gaps:
+            cart, repairs["cartilage"] = joined & ~bone, found
+            show(bone=bone, cartilage=cart)
+        else:
+            gaps_open = found
+            log(f"Left {len(found)} short gap(s) in the cartilage open, as asked")
+        del joined
     bone = seal_rib_ends(bone, cart, med, body, spacing, s)
     cart &= ~bone
     show(bone=bone, cartilage=cart)
@@ -1651,7 +1658,7 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
     for w in warnings:
         log("Warning: " + w)
     return {"bone": bone, "cartilage": cart, "discs": discs, "calcium": calc, "body": body,
-            "repairs": repairs, "loose_cartilage": loose, "left_out": left_out, "warnings": warnings,
+            "repairs": repairs, "cartilage_gaps_open": gaps_open, "loose_cartilage": loose, "left_out": left_out, "warnings": warnings,
             "grain_hu": round(float(grain), 1) if np.isfinite(grain) else None,
             "chest_range": chest_range(lungs, hu.shape[0], spacing)}
 

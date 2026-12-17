@@ -91,6 +91,10 @@ def convert(scan_path: str, out_dir: str, region: str = "chest",
         "spinal_discs_found": n_discs,
         "calcium_spots_found": n_calc, "calcium_ml": round(calc_ml, 2),
         "gaps_repaired": {k: len(v) for k, v in masks["repairs"].items()},
+        # places to check against the slices: a join can hide a real separation, and an
+        # open gap can be faint cartilage the rules missed (voxel numbers are z, y, x)
+        "cartilage_joins": masks["repairs"]["cartilage"],
+        "cartilage_gaps_open": masks.get("cartilage_gaps_open", []),
         "loose_cartilage_to_check": masks["loose_cartilage"],
         "left_out": masks.get("left_out", {}), "warnings": masks.get("warnings", []),
         "slices_kept": list(z_range) if z_range else [0, n],

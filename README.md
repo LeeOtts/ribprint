@@ -207,6 +207,7 @@ Useful options:
 - `--region whole`: everything scanned (the default, `chest`, keeps the rib cage height,
   which is all of a chest CT); `--region lower-ribs`: only the band around ribs 8 to 12
 - `--keep-shoulders`: keep the shoulder blades, collar bones and arm bones
+- `--leave-cartilage-gaps`: don't join cartilage across short gaps; `report.json` lists the gaps left open
 - `--calcium-hu 200`: calcium sensitivity. Lower finds fainter calcium but may mark plain cartilage
 - `--no-discs`, `--no-calcium`, `--no-viewer`
 - `--scale 0.5`: print at half size
@@ -304,6 +305,16 @@ themselves, and each part is given back the small volume the smoothing took.
 - Very thin slices (under 1 mm) over the whole chest need a lot of memory: about
   6 GB while bone and cartilage are found, and about 4 minutes. A computer with 8 GB
   may struggle; a 2 mm series of the same scan is quicker and gives nearly the same model.
+- **A CT scan is a still picture.** A rib that only slips when you move, breathe or
+  twist can look normal on it, so a normal-looking model does not rule out slipping
+  rib syndrome. A hands-on exam (such as the "hooking" test) or a moving ultrasound
+  can show what a still scan can't.
+- **Gaps in the cartilage can go either way.** By default, short gaps in the cartilage
+  that are brighter than muscle are joined, which can hide a real separation. Faint,
+  thin cartilage can also be missed, which can make a healthy rib tip look detached.
+  The app marks every join (blue balls in 3D) and, with *Join small gaps in
+  cartilage* unticked, every gap it left open (pink balls). `report.json` lists them
+  too. Check each marked spot against the slices.
 - MRI is not supported yet.
 - Not a medical device. For understanding and education, not diagnosis.
 

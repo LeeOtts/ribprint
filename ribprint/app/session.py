@@ -205,6 +205,9 @@ class Session:
                 "discs": int(ndi.label(m["discs"])[1]),
                 "calcium_spots": int(ndi.label(m["calcium"])[1]),
                 "gaps_repaired": {k: len(v) for k, v in m["repairs"].items()},
+                # where cartilage was joined across a gap, or a gap was left open: marked in 3D
+                "cartilage_joins": m["repairs"]["cartilage"],
+                "cartilage_gaps_open": m.get("cartilage_gaps_open", []),
                 "loose_cartilage": m["loose_cartilage"][:20],
                 "left_out": m["left_out"],
                 "warnings": m["warnings"],
@@ -414,9 +417,38 @@ class Session:
             self.preview_info = {"gen": gen, "names": pc.names if pc else [],
                                  "ml": [round(float(v), 2) for v in pc.ml] if pc else []}
             self._screen = self._screen_map(raw, placed)
+            marks = self._gap_marks()
+            if marks:       # for show only: never part of the print files
+                for p in viewer.parts_payload(marks, {})[0]:
+                    parts.append(dict(p, onTop=True))       # also seen faintly through bone in front
             done(parts)
             self.log("3D preview ready.")
         self._run("building the 3D preview", work, can_stop=True)
+
+    def _gap_marks(self, radius_mm=5.0):
+        """Small balls where cartilage was joined across a gap ("joins") or a gap was
+        left open ("gaps"), placed where the 3D preview draws that spot. Both are
+        places to check against the slices: a join can hide a real separation, and an
+        open gap can be faint cartilage the rules missed."""
+        import trimesh
+        if self._screen is None:
+            return {}
+        off, shift = self._screen
+        lo, hi = self.z_range
+        out = {}
+        for name, key in (("joins", "cartilage_joins"), ("gaps", "cartilage_gaps_open")):
+            balls = []
+            for g in self.extra.get(key) or []:
+                mid = (np.asarray(g["from_voxel"], float) + np.asarray(g["to_voxel"], float)) / 2
+                if not lo <= mid[0] < hi:
+                    continue
+                mm = ((mid - off) * np.asarray(self.scan.spacing))[::-1] + shift
+                ball = trimesh.creation.icosphere(subdivisions=2, radius=radius_mm)
+                ball.apply_translation(mm)
+                balls.append(ball)
+            if balls:
+                out[name] = trimesh.util.concatenate(balls)
+        return out
 
     def _no_preview(self, done):
         """Nothing is left to draw: clear any old model and say so plainly, rather

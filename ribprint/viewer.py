@@ -20,6 +20,9 @@ PART_STYLE = {
     "bone": ("Bone", "#EDE6D0", 1.0, "ivory"),
     "cartilage": ("Cartilage and discs", "#F2C94C", 0.55, "translucent yellow"),
     "calcium": ("Calcium buildup", "#D62828", 1.0, "red"),
+    # marks shown in the app's 3D preview only, never printed
+    "joins": ("Cartilage joined across a gap: check here", "#2F9BFF", 1.0, ""),
+    "gaps": ("Possible cartilage gap: check here", "#FF3FD2", 1.0, ""),
 }
 # filament / extruder number for each part in the .3mf files (always the same, so
 # filament 3 is always the red one)
@@ -183,7 +186,9 @@ TEMPLATE = r"""<!DOCTYPE html>
   <div class="btns" id="dl"></div>
   <p class="fine" id="note"></p>
   <p class="fine">Made from a CT scan with ribprint, free and open source. For understanding and
-  education only, not for diagnosis. Everything stays on this device: nothing is uploaded.</p>
+  education only, not for diagnosis. A CT is a still picture: a rib that only slips when you move can
+  look normal here, so a normal-looking model does not rule out slipping rib syndrome. Everything stays
+  on this device: nothing is uploaded.</p>
 </div>
 <script id="model" type="application/json">__MODEL_JSON__</script>
 <script>
