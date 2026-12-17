@@ -346,13 +346,6 @@ pyinstaller packaging/ribprint.spec --noconfirm
 dist/ribprint --self-test result.txt      # Windows: dist\ribprint.exe
 ```
 
-## Roadmap
-
-1. Converter engine (done)
-2. Desktop app: open scan, sliders, paint/erase/delete and lasso touch-up, full-screen 3D model, export (done)
-3. Patient viewer `viewer.html` (done)
-4. Public release on GitHub with downloads for Windows, Mac and Linux (test builds working)
-
 ## License
 
 [MIT](LICENSE): free for anyone to use, change and share, as long as the license
