@@ -788,7 +788,7 @@ async function lookForUpdate() {
 setTimeout(lookForUpdate, 3000);
 $("#btnUpdateGet").onclick = () => {
   api("open_release", {}).then(r => {
-    if (!r.opened) setLog("Couldn't open the web browser. The download page is github.com/LeeOtts/ribprint/releases", true);
+    if (!r.opened) setLog("Couldn't open the web browser. The download page is github.com/Lotsof3D/ribprint/releases", true);
   }).catch(() => {});
 };
 $("#btnUpdateClose").onclick = () => { $("#updateNote").hidden = true; };

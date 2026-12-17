@@ -22,7 +22,7 @@ import urllib.request
 
 from .. import __version__
 
-REPO = "LeeOtts/ribprint"
+REPO = "Lotsof3D/ribprint"
 API_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 PAGE_URL = f"https://github.com/{REPO}/releases/tag/"
 TIMEOUT_S = 6

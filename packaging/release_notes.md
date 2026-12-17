@@ -1,4 +1,8 @@
-### New in this version (since 0.3.20)
+### New in this version (since 0.3.21)
+
+**Changed: ribprint has a new home on GitHub,** github.com/Lotsof3D/ribprint. The download links, the "newer version" note and the problem-report link now point there. Old links still lead to the right place.
+
+### Earlier changes (0.3.21)
 
 **New: a troubleshooting report you can share.** If something goes wrong, press **Troubleshooting report…** (in step 4, or in the box that says what went wrong). It shows you everything in it first, then you can **Copy** it or **Save** it as a file, and paste or drag it into a problem report on GitHub. ribprint never sends it anywhere. It has no scan, no pictures and no patient details, and folder and file names (which often hold names) are replaced with `<scan>`, `<folder>` and `~`.
 

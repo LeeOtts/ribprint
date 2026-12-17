@@ -32,12 +32,12 @@ anything else: everything it needs is packed inside. Click the file for your com
 
 | Your computer | Download | How to start it |
 |---|---|---|
-| Windows 10 or 11 | [**ribprint-windows.exe**](https://github.com/LeeOtts/ribprint/releases/download/latest-build/ribprint-windows.exe) | Double-click it. If Windows says "Windows protected your PC", click **More info**, then **Run anyway** (the app isn't signed yet). |
-| Mac with an Apple chip (M1 or newer), macOS 14 or newer | [**ribprint-mac.zip**](https://github.com/LeeOtts/ribprint/releases/download/latest-build/ribprint-mac.zip) | Double-click the zip, drag **ribprint** to Applications, open it. The first time, macOS blocks it: go to System Settings > Privacy & Security and click **Open Anyway**. |
-| Linux (64-bit) | [**ribprint-linux.tar.gz**](https://github.com/LeeOtts/ribprint/releases/download/latest-build/ribprint-linux.tar.gz) | `tar -xzf ribprint-linux.tar.gz && ./ribprint` (opens in your web browser) |
+| Windows 10 or 11 | [**ribprint-windows.exe**](https://github.com/Lotsof3D/ribprint/releases/download/latest-build/ribprint-windows.exe) | Double-click it. If Windows says "Windows protected your PC", click **More info**, then **Run anyway** (the app isn't signed yet). |
+| Mac with an Apple chip (M1 or newer), macOS 14 or newer | [**ribprint-mac.zip**](https://github.com/Lotsof3D/ribprint/releases/download/latest-build/ribprint-mac.zip) | Double-click the zip, drag **ribprint** to Applications, open it. The first time, macOS blocks it: go to System Settings > Privacy & Security and click **Open Anyway**. |
+| Linux (64-bit) | [**ribprint-linux.tar.gz**](https://github.com/Lotsof3D/ribprint/releases/download/latest-build/ribprint-linux.tar.gz) | `tar -xzf ribprint-linux.tar.gz && ./ribprint` (opens in your web browser) |
 
 These links always give the newest test build (all the files are on the
-[latest build page](https://github.com/LeeOtts/ribprint/releases/tag/latest-build)).
+[latest build page](https://github.com/Lotsof3D/ribprint/releases/tag/latest-build)).
 
 The app takes 10 to 20 seconds to open, because it unpacks itself first. Double-click
 it only once. Everything runs on your computer; scans are never uploaded.
@@ -61,7 +61,7 @@ time it starts.
 **Troubleshooting report…** puts that together with the last export's report.json and
 shows you **all of it** before anything is copied or saved. ribprint never sends it
 anywhere. Paste it (or drag the saved file) into a
-[new issue](https://github.com/LeeOtts/ribprint/issues/new/choose).
+[new issue](https://github.com/Lotsof3D/ribprint/issues/new/choose).
 
 The log never holds patient names, IDs, dates, scan header details or pictures. Folder
 and file names are replaced with `<scan>`, `<folder>`, `~` (your home folder) and
@@ -390,7 +390,7 @@ library into one file. Each download is then started once with `--self-test`: it
 converts a small fake scan, removes fake patient details and starts the app's local
 server, and the build fails if anything is missing. Every push to `main` builds all
 three and puts them on the
-[latest build page](https://github.com/LeeOtts/ribprint/releases/tag/latest-build)
+[latest build page](https://github.com/Lotsof3D/ribprint/releases/tag/latest-build)
 (replacing the previous ones), and a tag such as `v0.2.0` also publishes a release. The exact library versions are in
 `packaging/constraints.txt`.
 
