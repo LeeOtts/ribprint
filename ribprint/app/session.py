@@ -139,6 +139,7 @@ class Session:
                     self.source_file = folder if scan_io.is_volume_file(folder) else ""
                 self.auto = None
                 self._screen = None
+                self.preview_info = {}
                 self.edits = np.full(scan.hu.shape, NO_EDIT, np.uint8)
                 self.undo_stack = []
                 self._pieces_changed()
@@ -320,7 +321,8 @@ class Session:
                 return {"deleted": 0, "message": "Nothing there to delete"}
             name, ml = pc.names[pid], float(pc.ml[pid])
             if ml > BIG_PIECE_ML.get(name, 25.0) and not force:
-                return {"needs_confirm": True, "ml": round(ml, 1), "label": name, "piece": pid}
+                return {"needs_confirm": True, "ml": round(ml, 1), "label": name, "piece": pid,
+                        "gen": self.pieces_gen}
             idx = pc.voxels(pid, self.scan.hu.shape)
             lab = self.labels().reshape(-1)
             idx = idx[lab[idx] != 0]
@@ -394,8 +396,14 @@ class Session:
     def preview(self, done):
         def work():
             self.log("Building the 3D preview…")
+            lab = self.labels()
+            if lab is not None and not np.isin(lab[self.z_range[0]:self.z_range[1]], (1, 2, 3, 4)).any():
+                self._no_preview(done)
+            del lab
             raw = self._meshes(coarse=True, share=(0.0, 0.8))
             placed = meshlib.place_for_printing(raw)
+            if not placed:                      # only crumbs too small to draw were left
+                self._no_preview(done)
             self.progress(0.82, "Telling the separate bones apart")
             pc = self.ensure_pieces(lambda t: self.progress(0.82, t))
             gen = self.pieces_gen
@@ -410,17 +418,27 @@ class Session:
             self.log("3D preview ready.")
         self._run("building the 3D preview", work, can_stop=True)
 
+    def _no_preview(self, done):
+        """Nothing is left to draw: clear any old model and say so plainly, rather
+        than show an empty view as if it were a finished model."""
+        self.preview_info, self._screen = {}, None
+        done([])
+        raise ValueError("Nothing left to show in 3D: no bone or cartilage is left in the chosen height "
+                         "range. Undo the last delete, widen the height range, or open the scan again.")
+
     def _face_pieces(self, raw, placed, pc):
         """A function giving the piece number under each triangle of a preview
         part, so a click on the 3D model can say which bone it hit."""
         if pc is None:
+            return None
+        some = next((k for k in placed if len(placed[k].vertices)), None)
+        if some is None:
             return None
         lab = self.labels()
         lo = self.z_range[0]
         cut = lab[lo:self.z_range[1]]
         f = 2 if cut.size > 25_000_000 else 1          # the quick preview halves big scans (see _masks)
         sp = np.array(self.scan.spacing, float) * f
-        some = next(k for k in placed)
         shift = placed[some].vertices[0] - raw[some].vertices[0]
         allowed = {"bone": (1,), "cartilage": (2, 3), "calcium": (4,)}
 
@@ -567,12 +585,34 @@ class Session:
                 self.log(f"Wrote {os.path.basename(f)} without any extra header details to {out_dir}")
                 return
             self.progress(None, "Copying the scan without patient details")
-            n = scan_io.anonymize_dicom_folder(self.folder, out_dir)
-            self.log(f"Wrote {n} files without patient details to {out_dir}")
+            summary = {}
+            n = scan_io.anonymize_dicom_folder(self.folder, out_dir, summary)
+            if n == 0:
+                raise ValueError("No scan slices could be copied, so nothing was written. "
+                                 + _skipped_words(summary))
+            msg = f"Wrote {n} scan slices without patient details to {out_dir}. " + _skipped_words(summary)
+            self.log(msg)
+            self.job["result"] = {"folder": out_dir, "copied": n, "message": msg.strip()}
         self._run("making an anonymous copy", work)
 
 
 # ---------- helpers ----------
+_SKIP_WORDS = {
+    "screenshot": "picture(s) of a screen or with text burned into the image (these can show the patient's name)",
+    "index": "the CD's index file (it lists the patient's name)",
+    "no_image": "report(s) and other files without an image",
+}
+
+
+def _skipped_words(summary):
+    """Plain words for what anonymize_dicom_folder left out, so nobody thinks every
+    file was copied."""
+    parts = [f"{n} {_SKIP_WORDS.get(k, k)}" for k, n in sorted((summary.get("skipped") or {}).items())]
+    if summary.get("other_files"):
+        parts.append(f"{summary['other_files']} file(s) that aren't scan files (e.g. a CD's viewer program)")
+    return ("Left out on purpose: " + "; ".join(parts) + ".") if parts else ""
+
+
 def new_export_folder(where, title, now=None):
     """Make and return a new, empty folder inside `where` for one export, e.g.
     "3D model from CT scan 2026-12-13 19-30". Named from the title the user typed

@@ -116,7 +116,11 @@ Checked in Bambu Studio 2.9, OrcaSlicer 2.5, PrusaSlicer 2.7 and UltiMaker Cura 
 - **Contrast dye in the bowel** and loose bits deep in the belly are left out, and so
   are the shoulder blades, collar bones and arm bones (unless you ask to keep them).
 - **Patient details** (name, birth date, ID, hospital) are never copied into any
-  output. `--anonymize-to` makes a cleaned copy of a scan for sharing.
+  output. `--anonymize-to` (or the app's "copy without patient details") makes a cleaned
+  copy of a scan for sharing: names, dates, free text, overlays and the hospital's ID
+  numbers are removed everywhere in each file, and files that can't be cleaned safely
+  (the CD's DICOMDIR index, screenshots and dose reports that can show the name in the
+  picture itself) are left out. It tells you how many it left out.
 
 ## Use the desktop app
 

@@ -14,17 +14,23 @@ from pathlib import Path
 import numpy as np
 import SimpleITK as sitk
 
-# DICOM tags that identify a person or place. We never copy these into outputs,
-# and `anonymize_dicom_folder` blanks them when making a shareable copy.
+# DICOM tags that identify a person or place, or say when the scan was made. We never
+# copy these into outputs, and `anonymize_dicom_folder` blanks them when making a
+# shareable copy (it also blanks every name, date and free-text field, see _scrub).
 PHI_KEYWORDS = [
     "PatientName", "PatientID", "PatientBirthDate", "PatientBirthTime",
+    "PatientAge", "PatientSex", "PatientSize", "PatientWeight",
     "PatientAddress", "PatientTelephoneNumbers", "OtherPatientIDs",
     "OtherPatientNames", "PatientMotherBirthName", "MilitaryRank",
-    "EthnicGroup", "ReferringPhysicianName", "PerformingPhysicianName",
+    "EthnicGroup", "PatientComments", "AdditionalPatientHistory",
+    "ReferringPhysicianName", "PerformingPhysicianName",
     "OperatorsName", "PhysiciansOfRecord", "InstitutionName",
     "InstitutionAddress", "InstitutionalDepartmentName", "StationName",
     "AccessionNumber", "StudyID", "RequestingPhysician",
     "MedicalRecordLocator", "IssuerOfPatientID", "DeviceSerialNumber",
+    "StudyDate", "SeriesDate", "AcquisitionDate", "ContentDate",
+    "StudyTime", "SeriesTime", "AcquisitionTime", "ContentTime",
+    "StudyDescription", "ProtocolName", "ImageComments",
 ]
 
 
@@ -114,13 +120,18 @@ def list_series(folder: str) -> list[dict]:
                     pass        # not a readable scan after all
         for uid in sitk.ImageSeriesReader.GetGDCMSeriesIDs(root) or []:
             files = sitk.ImageSeriesReader.GetGDCMSeriesFileNames(root, uid)
-            ds = pydicom.dcmread(files[0], stop_before_pixels=True)
-            out.append({
-                "uid": uid, "folder": root, "slices": len(files),
-                "modality": str(getattr(ds, "Modality", "")),
-                "description": str(getattr(ds, "SeriesDescription", "")),
-                "slice_mm": float(getattr(ds, "SliceThickness", 0) or 0),
-            })
+            try:      # one damaged or odd file must not hide every other scan on the CD
+                ds = pydicom.dcmread(files[0], stop_before_pixels=True)
+                entry = {"uid": uid, "folder": root, "slices": len(files),
+                         "modality": str(getattr(ds, "Modality", "")),
+                         "description": str(getattr(ds, "SeriesDescription", ""))}
+                try:
+                    entry["slice_mm"] = float(getattr(ds, "SliceThickness", 0) or 0)
+                except (TypeError, ValueError):
+                    entry["slice_mm"] = 0.0
+            except Exception:
+                continue   # load_scan couldn't read its header either
+            out.append(entry)
     return sorted(out, key=lambda s: (series_rank(s), -s["slices"]))
 
 
@@ -223,29 +234,147 @@ def anonymize_volume_file(src: str, dst: str) -> str:
     clean.SetOrigin(img.GetOrigin())
     clean.SetDirection(img.GetDirection())
     os.makedirs(dst, exist_ok=True)
-    out = os.path.join(dst, "scan_anonymous.nrrd")
+    # Keep known scan words from the file name ("... LUNG.nrrd" -> "scan_anonymous LUNG.nrrd"),
+    # so the warnings about lung and MIP series still work on the copy.
+    words = safe_series_name(re.sub(r"\.(nii\.gz|[a-z]+)$", "", os.path.basename(str(src)), flags=re.I))
+    out = os.path.join(dst, "scan_anonymous.nrrd" if words == "CT" else f"scan_anonymous {words}.nrrd")
     sitk.WriteImage(clean, out, useCompression=True)
     return out
 
 
-def anonymize_dicom_folder(src: str, dst: str) -> int:
-    """Copy a DICOM folder with identifying tags blanked, so a scan can be shared
-    with whoever does the printing. Returns the number of files written."""
+# --- making a shareable copy of a DICOM scan (anonymize_dicom_folder) ---
+# Value types that hold names, dates and times, or free text: blanked wherever they are,
+# also deep inside nested sequences, since a fixed list of tags always misses some.
+_BLANK_VRS = {"PN", "DA", "DT", "TM", "LO", "SH", "LT", "ST", "UT", "UC", "UR", "AS", "AE"}
+# Sequences that only describe the patient or the request: emptied as a whole.
+_BLANK_SEQUENCES = {
+    "OtherPatientIDsSequence", "OtherPatientNamesSequence", "ReferencedPatientSequence",
+    "RequestAttributesSequence", "InstitutionCodeSequence", "PatientInsurancePlanCodeSequence",
+    "ReferringPhysicianIdentificationSequence", "PerformingPhysicianIdentificationSequence",
+    "PhysiciansOfRecordIdentificationSequence", "OperatorIdentificationSequence",
+    "RequestingPhysicianIdentificationSequence", "ReferencedPatientPhotoSequence",
+}
+_DICOMDIR_CLASS = "1.2.840.10008.1.3.10"
+_SECONDARY_CAPTURE = "1.2.840.10008.5.1.4.1.1.7"     # screenshots; .7.1-.7.4 are its multi-frame kinds
+_STANDARD_UID = "1.2.840.10008."                      # DICOM's own UIDs (kinds of file), not this scan's
+# Pictures of a screen (dose reports, "patient protocol" pages) often show the patient's
+# name in the image itself, which no tag cleaning can remove. ("LOW DOSE CHEST" is a real CT.)
+_SCREENSHOT_NAME = re.compile(r"\b(DOSE\s*(REPORT|INFO\w*|SUMMARY)|PATIENT\s*PROTOCOL|SCREEN\s*(SAVE|CAPTURE|SHOT))\b")
+# Words kept from a series name: enough for series_rank and scan_warnings to steer away
+# from grainy lung/bone series and MIPs, but never free text a hospital typed (a name,
+# a date, a clinic).
+_SAFE_SERIES_WORDS = {
+    "CT", "LUNG", "LUNGS", "BONE", "SHARP", "MIP", "MINIP", "SCOUT", "LOCALIZER", "LOCALISER",
+    "TOPO", "TOPOGRAM", "SURVIEW", "SOFT", "TISSUE", "STANDARD", "STD", "STND", "BODY",
+    "CHEST", "THORAX", "ABDOMEN", "ABD", "PELVIS", "MEDIASTINUM", "MEDIASTINAL", "AXIAL", "AX",
+    "CORONAL", "COR", "SAGITTAL", "SAG", "THIN", "THICK", "LOW", "DOSE", "CONTRAST", "WO", "WITH",
+    "WITHOUT", "IV", "ANGIO", "CTA", "PE", "HIGH", "RES", "RECON", "SUPER", "SMOOTH", "DETAIL",
+    "LIVER", "SPINE", "RIB", "RIBS", "SCREEN", "MM", "VOLUME", "HELICAL", "SPIRAL",
+}
+
+
+def safe_series_name(description: str) -> str:
+    """A series name cut down to known scan words (e.g. "CHEST WO 2.0 LUNG Dr Smith"
+    -> "CHEST WO LUNG"), or "CT" if none are left."""
+    words = [w for w in re.findall(r"[A-Z]+", str(description or "").upper()) if w in _SAFE_SERIES_WORDS]
+    return " ".join(words) or "CT"
+
+
+def _skip_reason(ds, name: str) -> str | None:
+    """Why a DICOM file must not go into a shareable copy, or None to copy it."""
+    meta = getattr(ds, "file_meta", None)
+    kinds = {str(getattr(ds, "SOPClassUID", "") or ""),
+             str(getattr(meta, "MediaStorageSOPClassUID", "") or "") if meta is not None else ""}
+    if name.upper() == "DICOMDIR" or _DICOMDIR_CLASS in kinds or "DirectoryRecordSequence" in ds:
+        return "index"
+    if any(k == _SECONDARY_CAPTURE or k.startswith(_SECONDARY_CAPTURE + ".") for k in kinds):
+        return "screenshot"
+    if "PixelData" not in ds:
+        return "no_image"
+    if str(getattr(ds, "BurnedInAnnotation", "") or "").strip().upper() == "YES":
+        return "screenshot"
+    image_type = " ".join(str(v) for v in (getattr(ds, "ImageType", None) or [])).upper()
+    if "SCREEN SAVE" in image_type or _SCREENSHOT_NAME.search(str(getattr(ds, "SeriesDescription", "") or "").upper()):
+        return "screenshot"
+    return None
+
+
+def _scrub(ds, new_uid) -> None:
+    """Blank everything that can identify the patient, in place, nested sequences included."""
+    from pydicom.sequence import Sequence
+    top, phi = ds, set(PHI_KEYWORDS)
+    series_name = safe_series_name(getattr(ds, "SeriesDescription", ""))
+
+    def clean(dataset, elem):
+        kw, vr = elem.keyword, elem.VR
+        if vr == "SQ":
+            if kw in _BLANK_SEQUENCES:
+                elem.value = Sequence()
+        elif kw == "PatientName" and dataset is top:
+            elem.value = "ANONYMOUS"
+        elif kw == "SeriesDescription":
+            elem.value = series_name if dataset is top else ""
+        elif vr in _BLANK_VRS or kw in phi:
+            elem.value = ""
+        elif vr == "UI" and elem.value:
+            vals = list(elem.value) if elem.VM > 1 else [elem.value]
+            new = [v if str(v).startswith(_STANDARD_UID) else new_uid(v) for v in vals]
+            elem.value = new if elem.VM > 1 else new[0]
+
+    ds.remove_private_tags()
+    ds.walk(clean)
+    # Overlays (60xx) and curves (50xx) can hold text drawn over the image.
+    for tag in [t for t in ds.keys() if (t.group & 0xFF00) in (0x5000, 0x6000) and t.group % 2 == 0]:
+        del ds[tag]
+    meta = getattr(ds, "file_meta", None)
+    if meta is not None:                      # walk() doesn't visit the file header
+        for kw in ("SourceApplicationEntityTitle", "SendingApplicationEntityTitle",
+                   "ReceivingApplicationEntityTitle", "PrivateInformationCreatorUID", "PrivateInformation"):
+            if kw in meta:
+                del meta[kw]
+        if "SOPInstanceUID" in ds:
+            meta.MediaStorageSOPInstanceUID = ds.SOPInstanceUID
+    ds.PatientIdentityRemoved = "YES"
+
+
+def anonymize_dicom_folder(src: str, dst: str, summary: dict | None = None) -> int:
+    """Copy a DICOM folder with everything that can identify the patient removed, so a
+    scan can be shared with whoever does the printing. Returns the number of files
+    written. Names, dates and times, free text, overlays and the hospital's ID numbers
+    (UIDs, renumbered the same way across the copy so series stay together) are
+    removed; the series name keeps only known scan words (safe_series_name). Files
+    that can't be cleaned are left out: the CD's DICOMDIR index (it lists the patient's
+    name), screenshots and pictures with text burned into them, and non-image files.
+    If `summary` (a dict) is given, it gets "copied", "skipped" ({reason: count}) and
+    "other_files" (files that aren't DICOM at all, like a CD's viewer program)."""
     import pydicom
-    n = 0
-    for root, _dirs, files in os.walk(src):
-        for name in files:
+    from pydicom.uid import generate_uid
+    uids = {}
+
+    def new_uid(old):
+        old = str(old).strip()
+        if old not in uids:
+            uids[old] = generate_uid()
+        return uids[old]
+
+    n, skipped, other = 0, {}, 0
+    for root, dirs, files in os.walk(src):
+        dirs.sort()
+        for name in sorted(files):
             f = os.path.join(root, name)
             try:
                 ds = pydicom.dcmread(f)
             except Exception:
+                other += 1
                 continue
-            for k in PHI_KEYWORDS:
-                if k in ds:
-                    ds.data_element(k).value = "" if k != "PatientName" else "ANONYMOUS"
-            ds.remove_private_tags()
-            ds.PatientIdentityRemoved = "YES"
+            why = _skip_reason(ds, name)
+            if why:
+                skipped[why] = skipped.get(why, 0) + 1
+                continue
+            _scrub(ds, new_uid)
             os.makedirs(dst, exist_ok=True)
             ds.save_as(os.path.join(dst, f"slice_{n:05d}.dcm"))
             n += 1
+    if summary is not None:
+        summary.update(copied=n, skipped=skipped, other_files=other)
     return n

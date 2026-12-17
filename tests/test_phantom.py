@@ -98,6 +98,76 @@ def test_files_and_privacy():
         a = scan_io.load_scan(anon)
         assert a.phi_found == ["PatientName"]     # set to ANONYMOUS, everything else blank
         assert a.hu.shape == scan.hu.shape
+        anonymize_hard_cases(src, os.path.join(tmp, "anon2"), scan.hu.shape)
+
+
+def anonymize_hard_cases(src, anon, shape):
+    """Patient details that hide in less obvious places on a real scan CD: dates, free
+    text, nested sequences, the file header, overlays, the hospital's ID numbers (UIDs),
+    the CD's DICOMDIR index and screenshots with the name burned into the picture."""
+    import pydicom
+    from pydicom.dataset import Dataset, FileDataset, FileMetaDataset
+    from pydicom.sequence import Sequence
+    from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+    first = pydicom.dcmread(os.path.join(src, sorted(os.listdir(src))[0]))
+    secrets = [b"DOE^JANE", b"FAKE12345", b"Fake Hospital", b"20260122", b"HOSP_CT1", b"ACC998877",
+               b"Dr Who", str(first.StudyInstanceUID).encode(), str(first.SeriesInstanceUID).encode()]
+    for name in os.listdir(src):
+        p = os.path.join(src, name)
+        ds = pydicom.dcmread(p)
+        secrets.append(str(ds.SOPInstanceUID).encode())
+        ds.StudyDate, ds.ImageComments, ds.AccessionNumber = "20260122", "DOE^JANE follow-up", "ACC998877"
+        ds.PatientAge, ds.PatientSex = "045Y", "F"
+        ds.SeriesDescription = "LOW DOSE CHEST LUNG Dr Who"      # a real CT, not a dose report
+        ds.file_meta.SourceApplicationEntityTitle = "HOSP_CT1"
+        other = Dataset()
+        other.PatientID = "FAKE12345"
+        ds.OtherPatientIDsSequence = Sequence([other])
+        nested = Dataset()
+        nested.PatientName, nested.PatientID = "DOE^JANE", "FAKE12345"
+        nested.StudyInstanceUID = first.StudyInstanceUID
+        ds.ReferencedSeriesSequence = Sequence([nested])
+        ds.add_new((0x6000, 0x3000), "OW", b"DOE^JANE overlay")   # text drawn over the image
+        ds.save_as(p)
+
+    def extra(fname, sop_class, **tags):
+        meta = FileMetaDataset()
+        meta.MediaStorageSOPClassUID, meta.MediaStorageSOPInstanceUID = sop_class, generate_uid()
+        meta.TransferSyntaxUID = ExplicitVRLittleEndian
+        ds = FileDataset(None, {}, file_meta=meta, preamble=b"\0" * 128)
+        ds.SOPClassUID, ds.SOPInstanceUID = sop_class, meta.MediaStorageSOPInstanceUID
+        ds.PatientName = "DOE^JANE"
+        for k, v in tags.items():
+            setattr(ds, k, v)
+        ds.save_as(os.path.join(src, fname), enforce_file_format=True)
+
+    def picture():
+        return dict(Rows=1, Columns=1, BitsAllocated=8, BitsStored=8, HighBit=7, PixelRepresentation=0,
+                    SamplesPerPixel=1, PhotometricInterpretation="MONOCHROME2", PixelData=b"\x00")
+    record = Dataset()
+    record.PatientName, record.PatientID = "DOE^JANE", "FAKE12345"
+    extra("DICOMDIR", "1.2.840.10008.1.3.10", DirectoryRecordSequence=Sequence([record]))
+    extra("SC_SCREEN", "1.2.840.10008.5.1.4.1.1.7", **picture())
+    extra("CT_BURNED", "1.2.840.10008.5.1.4.1.1.2", BurnedInAnnotation="YES", **picture())
+    extra("CT_DOSE", "1.2.840.10008.5.1.4.1.1.2", SeriesDescription="Dose Report", **picture())
+    extra("SR_REPORT", "1.2.840.10008.5.1.4.1.1.88.22")
+    with open(os.path.join(src, "AUTORUN.INF"), "w") as f:
+        f.write("[autorun]\nopen=viewer.exe\n")
+
+    info = {}
+    assert scan_io.anonymize_dicom_folder(src, anon, info) == make_phantom.NZ
+    assert info["skipped"] == {"index": 1, "screenshot": 3, "no_image": 1} and info["other_files"] == 1, info
+    for name in os.listdir(anon):
+        raw = open(os.path.join(anon, name), "rb").read()
+        for secret in secrets:
+            assert secret not in raw, (name, secret)
+    a = scan_io.load_scan(anon)
+    assert a.phi_found == ["PatientName"] and a.hu.shape == shape    # still one series, all slices
+    assert a.description == "LOW DOSE CHEST LUNG"      # scan words kept: the lung-series warning still works
+    ds = pydicom.dcmread(os.path.join(anon, sorted(os.listdir(anon))[0]))
+    assert ds.ReferencedSeriesSequence[0].StudyInstanceUID == ds.StudyInstanceUID   # renumbered alike
+    assert ds.file_meta.MediaStorageSOPInstanceUID == ds.SOPInstanceUID
+    assert scan_io.safe_series_name("Smith^John 2026-01-26") == "CT"
 
 
 def test_lifelike_scan(verbose=False):

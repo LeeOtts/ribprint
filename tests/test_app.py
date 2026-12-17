@@ -281,7 +281,7 @@ def test_open_nrrd_file():
         assert (s.labels() == 2).any()                  # cartilage found
         s.anonymize(os.path.join(tmp, "anon")); wait(s)
         anon = os.listdir(os.path.join(tmp, "anon"))
-        assert anon == ["scan_anonymous.nrrd"]
+        assert anon == ["scan_anonymous CHEST.nrrd"]        # only known scan words kept from the name
         data = open(os.path.join(tmp, "anon", anon[0]), "rb").read()
         assert b"DOE^JANE" not in data and b"PatientName" not in data
 
@@ -362,9 +362,90 @@ def test_preview_keeps_true_thickness():
     assert (h == 4).sum() == 1
 
 
+def test_list_series_skips_unreadable_header():
+    """One series whose header can't be read (a damaged file on the CD) must not
+    stop the other scans from being listed."""
+    from unittest.mock import patch
+    import pydicom
+    from pydicom.errors import InvalidDicomError
+    from ribprint import scan_io
+    from ribprint.app import selftest
+    vol = selftest.fake_chest()
+    with tempfile.TemporaryDirectory() as tmp:
+        good, bad = os.path.join(tmp, "good"), os.path.join(tmp, "bad")
+        selftest.write_dicom(vol, good)
+        selftest.write_dicom(vol, bad)
+        real = pydicom.dcmread
+
+        def flaky(fp, *a, **k):
+            if os.path.normpath(bad) in os.path.normpath(str(fp)):
+                raise InvalidDicomError("damaged header")
+            return real(fp, *a, **k)
+        with patch("pydicom.dcmread", side_effect=flaky):
+            series = scan_io.list_series(tmp)
+        assert len(series) == 1 and os.path.normpath(series[0]["folder"]) == os.path.normpath(good)
+
+
+def test_empty_preview_says_so():
+    """With nothing left to draw (everything deleted or outside the height range), the
+    preview must fail with a plain message and hand over no model, never an empty
+    view that looks finished. The face lookup copes with no parts too."""
+    from ribprint import scan_io
+    from ribprint.app.session import NO_EDIT
+    s = Session()
+    s.scan = scan_io.Scan(hu=np.zeros((20, 20, 20), np.float32), spacing=(1.0, 1.0, 1.0), origin=(0, 0, 0))
+    s.auto = np.zeros((20, 20, 20), np.uint8)
+    s.auto[2, 10, 10] = 1                    # bone only below the chosen height range
+    s.edits = np.full(s.auto.shape, NO_EDIT, np.uint8)
+    s.z_range = (5, 20)
+    s.preview_info = {"gen": 5, "names": ["old"], "ml": [1.0]}
+    got = []
+    s.preview(got.append)
+    while s.job["busy"]:
+        time.sleep(0.05)
+    assert "Nothing left to show in 3D" in (s.job["error"] or ""), s.job
+    assert got == [[]] and s.preview_info == {}
+    assert s._face_pieces({}, {}, object()) is None
+
+
+def test_old_model_not_served_after_opening_another_scan():
+    """After opening a new scan (or finding tissues again), reloading the page must not
+    bring back the last scan's 3D model."""
+    import json
+    import urllib.request
+    from ribprint.app import selftest
+    from ribprint.app.server import App, start
+    app = App()
+    httpd, url = start(app, 0)
+    base = url.split("/?")[0]
+
+    def call(path, body=None):
+        req = urllib.request.Request(base + path, headers={"X-Ribprint-Key": app.token},
+                                     data=None if body is None else json.dumps(body).encode())
+        return json.loads(urllib.request.urlopen(req, timeout=30).read())
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            selftest.write_dicom(selftest.fake_chest(), tmp)
+            app.preview_parts = [{"name": "bone", "data": "old scan"}]
+            app.session.preview_info = {"gen": 3, "names": ["old"], "ml": [9.0]}
+            call("/api/open", {"folder": tmp})
+            wait(app.session)
+            r = call("/api/preview")
+            assert r["parts"] == [] and "names" not in r, r
+            app.preview_parts = [{"name": "bone", "data": "old model"}]
+            call("/api/find", {"settings": {}})
+            assert call("/api/preview")["parts"] == []
+            wait(app.session)
+    finally:
+        httpd.shutdown()
+
+
 if __name__ == "__main__":
     t = time.time()
     test_picks_soft_tissue_series()
+    test_list_series_skips_unreadable_header()
+    test_empty_preview_says_so()
+    test_old_model_not_served_after_opening_another_scan()
     test_app_flow()
     test_open_nrrd_file()
     test_theme_setting_is_remembered()

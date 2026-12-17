@@ -39,8 +39,15 @@ def main():
             print(f"{s['slices']:4d} slices  {s['modality']:3s} {s['slice_mm']:.1f} mm  {s['description']}")
         return
     if a.anonymize_to:
-        n = scan_io.anonymize_dicom_folder(a.scan, a.anonymize_to)
+        info = {}
+        n = scan_io.anonymize_dicom_folder(a.scan, a.anonymize_to, info)
         print(f"Wrote {n} anonymized files to {a.anonymize_to}")
+        for why, k in sorted(info["skipped"].items()):
+            print(f"Left out {k} file(s): {why.replace('_', ' ')} (can't be cleaned safely)")
+        if info["other_files"]:
+            print(f"Left out {info['other_files']} file(s) that aren't DICOM")
+        if n == 0:
+            raise SystemExit("No scan slices were copied.")
         return
     if not a.out:
         p.error("OUTPUT_FOLDER is required")

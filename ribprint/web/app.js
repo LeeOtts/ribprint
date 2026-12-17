@@ -60,10 +60,19 @@ function ask(text, value, withInput = true) {
     $("#dlgText").textContent = text;
     const inp = $("#dlgInput"); inp.hidden = !withInput; inp.value = value || "";
     $("#dialog").hidden = false; if (withInput) inp.focus();
-    const done = v => { $("#dialog").hidden = true; $("#dlgOk").onclick = $("#dlgCancel").onclick = null; inp.onkeydown = null; res(v); };
+    // a yes/no question has no input box to type in, so Enter and Escape are heard on the page
+    const keys = e => {
+      if (e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); done(true); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); done(null); }
+    };
+    const done = v => {
+      $("#dialog").hidden = true; $("#dlgOk").onclick = $("#dlgCancel").onclick = null; inp.onkeydown = null;
+      document.removeEventListener("keydown", keys, true); res(v);
+    };
     $("#dlgOk").onclick = () => done(withInput ? inp.value.trim() : true);
     $("#dlgCancel").onclick = () => done(null);
     inp.onkeydown = e => { if (e.key === "Enter") done(inp.value.trim()); if (e.key === "Escape") done(null); };
+    if (!withInput) document.addEventListener("keydown", keys, true);
   });
 }
 async function chooseFolder(title, files = false) {
@@ -191,6 +200,9 @@ async function waitForJob() {
     if (!s) {
       chain = []; showProblem("ribprint stopped answering", "Close ribprint and start it again.", "Your scan files are not changed.");
     } else if (s.error) {
+      if (s.task === "building the 3D preview" && viewer3d && had3d) {   // never leave an old model up after a failed one
+        await viewer3d.setParts([], false); had3d = false; if (st.page === "view") setPage("scan");
+      }
       chain = []; showProblem("Something went wrong while " + s.task, s.error,
         "You can try again or try other settings. If it keeps happening, a screenshot of this box helps find the cause.");
       setLog("Problem while " + s.task + ": " + s.error, true);
@@ -239,6 +251,8 @@ async function afterJob(s) {
     if (st.goView) { st.goView = false; setPage("view"); }
     setLog((st.summary ? st.summary + " " : "") + "The 3D model is ready. Check it and the slices, touch up anything that's off, then export the print files.");
     st.summary = "";
+  } else if (s.task === "making an anonymous copy") {
+    setLog(s.result && s.result.message ? s.result.message : "Made the copy without patient details.");
   } else if (s.task === "exporting") {
     setLog("Saved print_model.3mf (bone, cartilage and calcium as separate coloured parts for your slicer), " +
            "the STL files and viewer.html in a new folder of their own: " + (s.result ? s.result.folder : "inside the chosen folder") + ".");
@@ -410,7 +424,7 @@ for (const v of views) {
         let r = await api("delete_blob", { axis: v.axis, i: sliceIndex(v), col: Math.round(p.col), row: Math.round(p.row) });
         if (r.needs_confirm) {
           if (!(await ask(bigQuestion(r), "", false))) return;
-          r = await api("delete_piece", { piece: r.piece, force: true });
+          r = await api("delete_piece", { piece: r.piece, gen: r.gen, force: true });
         }
         afterDelete(r);
       } catch (err) { setLog(err.message, true); }

@@ -186,11 +186,13 @@ def make_handler(app: App):
                     return self._json({"series": S.list_series(data["folder"])})
                 if p == "/api/open":
                     S.open(data["folder"], data.get("series_uid"))
+                    app.preview_parts = None   # never show the last scan's model with this one
                     return self._json({"ok": True})
                 if p == "/api/stop":
                     return self._json({"stopping": S.stop()})
                 if p == "/api/find":
                     S.find_tissues(data.get("settings", {}))
+                    app.preview_parts = None   # the old model no longer matches what's found
                     return self._json({"ok": True})
                 if p == "/api/paint":
                     n = S.paint(data["axis"], data["i"], data["points"], data["radius_mm"],

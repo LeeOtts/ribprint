@@ -1,3 +1,11 @@
+**Safer: the copy without patient details now removes much more.** It used to clear only the main name, ID and hospital fields. Now it also clears every name, date, time and free-text note anywhere in each file (including ones tucked inside sub-sections), text drawn over the image, and the hospital's ID numbers. It leaves out files that can't be cleaned safely: the CD's index file (it lists the patient's name), and screenshots or dose reports that can show the name in the picture itself. It tells you how many files it left out and why. The series name keeps only known scan words like "CHEST" or "LUNG", so the app's warnings still work on the copy.
+
+**Fixed: an old 3D model could come back after opening a new scan.** If the app's page reloaded after you opened another scan, it could show the previous scan's model. It now never does.
+
+**Fixed: a clear message when there's nothing to show in 3D,** instead of a confusing error, and the old model is cleared.
+
+**Fixed: one damaged file on a scan CD no longer hides the other scans** in the list.
+
 **New: the 3D model gets the whole window.** The app now has two pages. The **Scan** page has the slices and the settings. Once the model is built, the app moves to the **3D model** page by itself, where the model fills the window. Click to delete, Lasso delete, Undo and Export print files all work there. Press **← Back to scan**, the **Scan** tab or Esc for the slices again, and the **3D model** tab or **Full screen** to come back.
 
 **New: each export gets its own folder.** Export print files now makes a new folder inside the folder you pick, named after the title and the date and time (for example `3D model from CT scan 2026-12-13 19-30`), and puts the 3MF, STLs, viewer.html and report in it. Several exports never mix or overwrite each other. The folder name never uses the scan's file or folder name, because that can hold the patient's name.
