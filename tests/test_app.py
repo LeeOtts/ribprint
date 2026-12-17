@@ -354,7 +354,7 @@ def test_theme_setting_is_remembered():
 
 
 def test_update_check():
-    """The newer-version note: picks the newest numbered or latest-build version,
+    """The newer-version note: picks the newest numbered release (never the latest-build test page),
     never treats drafts or odd tags as versions, links only to a page it builds,
     sends no request when turned off, and fails quietly when offline."""
     import json
@@ -367,9 +367,8 @@ def test_update_check():
            {"tag_name": "v0.4.0-beta", "name": "odd"},
            {"tag_name": "evil", "name": "(99.0)", "html_url": "https://example.com/x"}]
     r = uc.compare(rel, "0.3.21")
-    assert r["newer"] and r["version"] == "0.3.25" and r["url"] == uc.PAGE_URL + "latest-build", r
-    assert uc.compare(rel[1:], "0.3.21")["url"] == uc.PAGE_URL + "v0.3.22"
-    assert not uc.compare(rel, "0.3.25")["newer"]
+    assert r["newer"] and r["version"] == "0.3.22" and r["url"] == uc.PAGE_URL + "v0.3.22", r
+    assert not uc.compare(rel, "0.3.22")["newer"]        # a newer test build alone: no note
     assert not uc.compare(rel, "0.10.0")["newer"]          # 10 > 3, not text order
     assert uc.compare([{"tag_name": "v0.10.0"}], "0.9.9")["newer"]
     for junk in (None, {}, "x", [1, None, {"tag_name": 5}]):
@@ -402,8 +401,8 @@ def test_update_check():
             get("/api/settings", {"update_check": "on", "skip_version": "not a version"})
             assert "skip_version" not in srv.load_settings()
             info = get("/api/update")
-            assert info["newer"] and info["version"] == "0.3.25"
-            get("/api/settings", {"skip_version": "0.3.25"})
+            assert info["newer"] and info["version"] == "0.3.22"
+            get("/api/settings", {"skip_version": "0.3.22"})
             assert get("/api/update")["newer"] is False                  # skipped
             app._update = {"newer": True, "url": "https://example.com/bad"}
             assert app.open_release_page() is False                      # only our own pages

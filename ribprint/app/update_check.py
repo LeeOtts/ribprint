@@ -7,12 +7,10 @@ Any problem (offline, slow, rate-limited, odd reply) means no notice and no erro
 Users can turn it off in the About box ("update_check": "off" in settings.json),
 and RIBPRINT_NO_UPDATE_CHECK=1 turns it off too (used by tests and CI).
 
-What counts as a newer version:
-- numbered releases (tags like v0.3.18), prereleases included, because every
-  ribprint release so far is marked as a test build;
-- the "latest-build" release that the README's download links point to. Its
-  version is read from its title, "Latest test build (0.3.20)".
-Drafts and anything without a clear version number are ignored. The link always
+What counts as a newer version: only releases published by hand with a numbered
+tag (like v0.3.20), pre-releases included. The "latest-build" test page, which
+every push to main replaces, never counts: a test build gets less checking, so
+nobody is nudged towards one. Drafts and odd tags are ignored too. The link always
 goes to a release page that this code builds itself, never to a URL from the reply.
 """
 from __future__ import annotations
@@ -30,7 +28,6 @@ PAGE_URL = f"https://github.com/{REPO}/releases/tag/"
 TIMEOUT_S = 6
 
 _TAG = re.compile(r"^v(\d+(?:\.\d+){1,3})$")
-_BUILD_TITLE = re.compile(r"\((\d+(?:\.\d+){1,3})\)")
 
 
 def parse_version(text: str):
@@ -52,15 +49,10 @@ def newest_release(releases) -> tuple[str, str] | None:
         tag = r.get("tag_name")
         if not isinstance(tag, str):
             continue
-        ver = None
         m = _TAG.match(tag)
-        if m:
-            ver = m.group(1)
-        elif tag == "latest-build":
-            m = _BUILD_TITLE.search(str(r.get("name") or ""))
-            ver = m.group(1) if m else None
-        if ver is None or parse_version(ver) is None:
-            continue
+        if not m:
+            continue        # latest-build and anything else without a version tag
+        ver = m.group(1)
         if best is None or parse_version(ver) > parse_version(best[0]):
             best = (ver, tag)
     return best

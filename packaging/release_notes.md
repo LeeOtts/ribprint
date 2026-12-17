@@ -8,6 +8,8 @@
 
 **Changed: the error box no longer asks for a screenshot,** which could show your scan. It offers the troubleshooting report instead.
 
+**Changed: the "newer version" note only mentions published releases,** not the test builds that change every day.
+
 ### Earlier changes (0.3.20)
 
 **New: the app tells you when a newer version is out.** A few seconds after it starts, ribprint asks GitHub for the list of ribprint versions. If there is a newer one, a small note at the bottom right says so, with a button to the download page. It never stops or interrupts anything, and if you're offline it says nothing. Nothing about you, your computer or your scans is sent. Turn it off in the About box ("Check for a newer version when ribprint starts"), or press "Skip this version" to stop hearing about one version.
