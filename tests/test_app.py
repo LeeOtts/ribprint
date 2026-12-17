@@ -397,12 +397,13 @@ def test_update_check():
                 return json.loads(urllib.request.urlopen(req, timeout=10).read())
             assert get("/api/update")["newer"] is False and not calls    # off: no request at all
             assert get("/api/open_release", {}) == {"opened": False}
-            uc.fetch_releases = lambda *a, **k: rel
+            ahead = [{"tag_name": "v99.0.0", "prerelease": True}]   # newer than any real version
+            uc.fetch_releases = lambda *a, **k: ahead
             get("/api/settings", {"update_check": "on", "skip_version": "not a version"})
             assert "skip_version" not in srv.load_settings()
             info = get("/api/update")
-            assert info["newer"] and info["version"] == "0.3.22"
-            get("/api/settings", {"skip_version": "0.3.22"})
+            assert info["newer"] and info["version"] == "99.0.0"
+            get("/api/settings", {"skip_version": "99.0.0"})
             assert get("/api/update")["newer"] is False                  # skipped
             app._update = {"newer": True, "url": "https://example.com/bad"}
             assert app.open_release_page() is False                      # only our own pages
