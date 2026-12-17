@@ -131,7 +131,12 @@ above). There is nothing to install first. Then:
    **Open scan file** for a one-file scan (`.nrrd`, `.nii` / `.nii.gz`, `.mha`), as
    shared online or saved by 3D Slicer. The app then finds bone and cartilage and
    builds the 3D model by itself. A box shows each step, how far along it is and
-   the time so far (a full scan usually takes 1 to 3 minutes), with a **Stop** button.
+   the time so far, how long that step usually takes for a scan of that size, and a
+   **Stop** button. Finding bone and cartilage is the slow step: usually 2 to 5
+   minutes for a 2 mm chest scan, and 4 to 11 minutes for a thin-slice one (under
+   1 mm), longer on older or busy computers. It uses one processor core at a time,
+   so a faster graphics card doesn't help. If a step runs past its usual time, the
+   box says so; it is still working.
    While bone and cartilage are being found, the top-down view steps up and down
    through the scan and colours in what has been found so far, so you can watch it.
    Those colours are only a preview: the finished result replaces them, and if the
@@ -303,7 +308,7 @@ themselves, and each part is given back the small volume the smoothing took.
   both. Use the plain soft-tissue series when there is one, or clean up with
   *Lasso delete*.
 - Very thin slices (under 1 mm) over the whole chest need a lot of memory: about
-  6 GB while bone and cartilage are found, and about 4 minutes. A computer with 8 GB
+  6 GB while bone and cartilage are found, and 4 to 11 minutes. A computer with 8 GB
   may struggle; a 2 mm series of the same scan is quicker and gives nearly the same model.
 - **A CT scan is a still picture.** A rib that only slips when you move, breathe or
   twist can look normal on it, so a normal-looking model does not rule out slipping

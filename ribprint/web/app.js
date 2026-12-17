@@ -86,10 +86,11 @@ async function chooseFolder(title, files = false) {
 }
 
 // ---------- background jobs ----------
-// What each job is called on screen, and how long it usually takes.
+// What each job is called on screen, and how long it usually takes when the app
+// can't work it out from the scan's size (s.usual, [shortest, longest] seconds).
 const TASKS = {
   "opening the scan": ["Opening the scan", "usually under a minute"],
-  "finding tissues": ["Finding bone and cartilage", "usually 1 to 3 minutes on a full scan"],
+  "finding tissues": ["Finding bone and cartilage", "usually 2 to 10 minutes, longer for detailed scans or older computers"],
   "building the 3D preview": ["Building the 3D model", "usually under a minute"],
   "exporting": ["Making the print files", "usually 1 to 3 minutes"],
   "making an anonymous copy": ["Copying the scan without patient details", "usually under a minute"],
@@ -146,6 +147,17 @@ function stopSweep() {       // the job ended (done, stopped or failed): show th
   refreshAll();
 }
 
+// "usually about 2 to 5 minutes for this scan", from the scan's size. Past the longest
+// usual time it says so, so a slow computer doesn't look frozen.
+function usualText(s, usual) {
+  const u = s.usual;
+  if (!u) return usual ? ` (${usual}).` : ".";
+  const [lo, hi] = u, a = Math.max(1, Math.round(lo / 60)), b = Math.max(2, Math.ceil(hi / 60));
+  if (s.elapsed > Math.max(60, hi) + 30)
+    return ". This is taking longer than usual, but it is still working. Slower or busy computers, and very detailed scans, can take a lot longer.";
+  if (hi <= 60) return " (usually under a minute).";
+  return ` (usually ${a < b ? `about ${a} to ${b}` : `about ${b}`} minutes for a scan this size, longer on older or busy computers).`;
+}
 function setBusy(b) { st.busy = b; document.body.classList.toggle("busy", b); enable(); }
 function showWork(s) {   // the "working on it" box over the views
   const [title, usual] = TASKS[s.task] || [s.task, ""];
@@ -161,7 +173,7 @@ function showWork(s) {   // the "working on it" box over the views
   $("#workBar").parentElement.classList.toggle("unknown", !known);
   $("#workBar").style.width = known ? Math.max(3, Math.round(100 * done)) + "%" : "";
   $("#workStep").textContent = s.stopping ? "Stopping after this step…" : (text || "Starting…");
-  $("#workTime").textContent = clock(s.elapsed) + " so far" + (usual ? ` (${usual})` : "") + ".";
+  $("#workTime").textContent = clock(s.elapsed) + " so far" + usualText(s, usual);
   const next = chain.map(([p]) => NEXT[p]).filter(Boolean);
   $("#workNext").textContent = next.length ? "Then it will " + next.join(", then ") + " by itself." : "";
   const b = $("#btnStop"); b.textContent = "Stop"; b.hidden = !s.can_stop; b.disabled = !!s.stopping;

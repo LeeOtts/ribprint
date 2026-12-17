@@ -483,8 +483,28 @@ def test_gap_marks_show_but_never_print():
         assert rep["cartilage_joins"] == [join] and len(rep["cartilage_gaps_open"]) == 1
 
 
+def test_time_estimate_grows_with_scan_size():
+    """The 'usually takes' time follows the scan's size, and the 3D model and print
+    files only count the height kept. Too short an estimate makes a working app
+    look frozen."""
+    from types import SimpleNamespace
+    from ribprint.app.session import _minutes
+    s = Session()
+    assert s.usual_seconds("finding tissues") is None        # no scan open: nothing to go on
+    s.scan = SimpleNamespace(hu=np.lib.stride_tricks.as_strided(np.zeros(1, np.int16), (455, 512, 512), (0, 0, 0)))
+    s.z_range = (0, 455)
+    lo, hi = s.usual_seconds("finding tissues")
+    assert lo <= 4 * 60 <= hi and hi >= 2 * lo, (lo, hi)      # a thin 455-slice scan takes about 4 minutes
+    s.z_range = (100, 300)
+    assert s.usual_seconds("exporting")[1] < s.usual_seconds("finding tissues")[1]
+    assert s.usual_seconds("finding tissues") == [lo, hi]   # the search looks at the whole scan
+    assert s.usual_seconds("opening the scan") is None
+    assert _minutes(10, 50) == "under a minute" and _minutes(240, 650) == "about 4 to 11 minutes"
+
+
 if __name__ == "__main__":
     t = time.time()
+    test_time_estimate_grows_with_scan_size()
     test_picks_soft_tissue_series()
     test_list_series_skips_unreadable_header()
     test_empty_preview_says_so()

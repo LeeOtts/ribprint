@@ -29,6 +29,14 @@ WINDOWS = {"soft": (50.0, 450.0), "bone": (400.0, 1800.0)}   # (level, width) in
 UNDO_LIMIT = 40
 # asking "delete all of it?" first for pieces bigger than this (ml)
 BIG_PIECE_ML = {"spine": 0.0, "bone": 60.0, "cartilage": 40.0, "disc": 40.0, "calcium": 40.0}
+# How long a step usually takes, in seconds per million voxels (fast computer, slow
+# computer). Timed on real scans: the bone search runs at about 2.5 s per million
+# voxels on a 4-core computer (a 512 x 512 scan of 455 slices took about 4.5 minutes)
+# and grows in step with the scan's size. It runs on one core at a time, so more
+# cores or a graphics card don't speed it up; older or busy laptops take up to about
+# twice as long. Shown in the app so a long step isn't mistaken for a frozen one.
+SECONDS_PER_MVOX = {"finding tissues": (2.0, 5.5), "building the 3D preview": (0.15, 0.6),
+                    "exporting": (0.4, 1.5)}
 
 
 class Busy(Exception):
@@ -77,6 +85,7 @@ class Session:
                 raise Busy("Still working on: " + self.job["task"])
             self._stop.clear()
             self.job = self._new_job(task, can_stop)
+            self.job["usual"] = self.usual_seconds(task)
 
         def work():
             try:
@@ -91,6 +100,19 @@ class Session:
                 self.job["busy"] = False
                 self.job["done_at"] = time.time()
         threading.Thread(target=work, daemon=True).start()
+
+    def usual_seconds(self, task):
+        """[shortest, longest] seconds the step usually takes on this scan, or None
+        when it can't be told (no scan open yet). The bone search looks at the whole
+        scan; the 3D model and print files only at the height kept."""
+        rate = SECONDS_PER_MVOX.get(task)
+        if rate is None or self.scan is None:
+            return None
+        nz, ny, nx = self.scan.hu.shape
+        if task != "finding tissues":
+            nz = max(1, self.z_range[1] - self.z_range[0])
+        mvox = nz * ny * nx / 1e6
+        return [round(rate[0] * mvox), round(rate[1] * mvox)]
 
     def log(self, msg):
         self.job["log"].append(str(msg))
@@ -180,7 +202,9 @@ class Session:
 
         def work():
             scan = self.scan
-            self.log("Finding bone, cartilage, discs and calcium… (a minute or two on a full scan)")
+            lo, hi = self.job.get("usual") or (60, 180)
+            self.log(f"Finding bone, cartilage, discs and calcium… (usually {_minutes(lo, hi)} for this scan, "
+                     "longer on older or busy computers)")
             self.live = {}
             try:
                 self._find(scan, st, peek)
@@ -677,6 +701,14 @@ def _cut(hu, lab, axis, i, spacing):
         return hu[::-1, i, :], (None if lab is None else lab[::-1, i, :]), sz, sx
     i = int(np.clip(i, 0, hu.shape[2] - 1))
     return hu[::-1, :, i], (None if lab is None else lab[::-1, :, i]), sz, sy
+
+
+def _minutes(lo, hi):
+    """'about 2 to 5 minutes' for a range of seconds."""
+    if hi <= 60:
+        return "under a minute"
+    a, b = max(1, round(lo / 60)), max(2, -(-hi // 60))
+    return f"about {a} to {b} minutes" if a < b else f"about {b} minutes"
 
 
 def _to_voxel(shape, axis, i, col, row):

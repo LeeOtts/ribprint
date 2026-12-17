@@ -1,3 +1,5 @@
+**Fixed: the app said finding bone and cartilage takes 1 to 3 minutes, which was too short.** It now works out the usual time from the scan's size (for example about 2 to 5 minutes for a 2 mm chest scan, and 4 to 11 minutes for a thin-slice one), says older or busy computers take longer, and if a step runs past its usual time it says it is still working, so a slow computer doesn't look frozen. This step uses one processor core at a time, so a faster graphics card doesn't speed it up.
+
 **New: the 3D model marks every cartilage gap to check.** Where short gaps in the cartilage were joined, blue balls show the spot. Untick **Join small gaps in cartilage** (in step 1) to leave those gaps open instead; pink balls then mark them. A gap can be a real separation (as in slipping rib) or faint cartilage the scan didn't pick up, so check each marked spot against the slices. The **Gap marks** button above the 3D view hides or shows them. The marks are never part of the print files; report.json lists them.
 
 **Fixed: a loose piece of cartilage could be joined to two neighbouring ribs at once,** tying them together. It now joins only the nearest one.
