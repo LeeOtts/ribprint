@@ -9,6 +9,22 @@ models of the rib cage, made for the slipping rib community.
 real CTs of five kinds so far (see [What it has been tested on](#what-it-has-been-tested-on)),
 so check every model before printing.
 
+## Why I made this
+
+I hurt my lower ribs in a fall, and it took over a year to get answers. Five scans were
+read as normal. A nerve block and physical therapy didn't help, and each time I went back,
+my doctor pointed to the radiology reports that said everything looked fine.
+
+Going back through my own scans with Claude's help, I saw what looked like a slipping rib.
+Then I found a slipping rib community on Reddit and learned that people were 3D printing
+models of their ribs from their CT scans. My CT was done that January. If I'd had a printed
+model from it then, something I could put in my doctor's hands, I think it could have saved
+me a year of pain. In the end it was my doctor's hands-on exam (the "hooking" test) that
+felt the rib move and got me sent to a thoracic surgeon.
+
+So I made ribprint, free for anyone, so you can turn your own CT scan into a model you can
+hold and take to your doctor. It doesn't diagnose anything. Only your doctor can do that.
+
 ## Download (nothing else to install)
 
 ribprint is one file you download and double-click. You do **not** need Python or
