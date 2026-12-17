@@ -690,6 +690,12 @@ $("#btnAnon").onclick = async () => {
   const folder = await chooseFolder("Choose an EMPTY folder for the copy without patient details");
   if (folder) start("anonymize", { folder });
 };
+$("#btnLog").onclick = async () => {
+  const folder = await chooseFolder("Choose where to save the log (it lists what was done, with no patient details)");
+  if (!folder) return;
+  try { const r = await api("save_log", { folder }); setLog(`Saved the log: ${r.file}`); }
+  catch (err) { setLog(err.message, true); }
+};
 $("#btnQuit").onclick = async () => {
   if (!(await ask("Close ribprint? Unsaved touch-ups will be lost.", "", false))) return;
   try { await api("quit", {}); } catch (_) { /* already closed */ }
@@ -706,8 +712,10 @@ function setPage(name) {
   document.body.classList.toggle("page-view", name === "view");
   $("#tabScan").classList.toggle("on", name === "scan");
   $("#tabView").classList.toggle("on", name === "view");
-  // the slice tools (paint, erase) only work on the slices: back to looking on the 3D page
-  if (name === "view" && (st.tool === "paint" || st.tool === "erase")) pickTool("look");
+  // every page starts in Look: the slice tools (paint, erase) only work on the slices, and a
+  // delete mode chosen on one page must never carry over to the other, where a click meant to
+  // move around (or turn the model) would delete whatever is under it
+  if (st.tool !== "look") pickTool("look");
   requestAnimationFrame(() => { redrawAll(); drawLoop(); });
 }
 $("#tabScan").onclick = () => setPage("scan");

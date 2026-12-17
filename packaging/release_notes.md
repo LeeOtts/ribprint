@@ -1,3 +1,9 @@
+**Fixed: a delete could take found cartilage you never clicked.** Painting tissue into a gap (say between a rib's cartilage and the breastbone) joined them into one piece, so deleting near there removed the found cartilage too. Painted tissue is now always its own piece. Erasing across a piece also splits it properly now, so a delete takes only the half you click.
+
+**Fixed: "Click to delete" stayed on after going back to the slices,** where it works as Delete piece, so a click meant to move to a spot deleted whatever was under it. Both pages now start in Look mode.
+
+**New: Save a log of what was done** (step 4). A text file listing every step (open, find, paint, erase, delete, undo, preview, export) with sizes and slice numbers, and no patient details. Share it when you report a problem. report.json in each export holds the same list.
+
 **Fixed: the app said finding bone and cartilage takes 1 to 3 minutes, which was too short.** It now works out the usual time from the scan's size (for example about 2 to 5 minutes for a 2 mm chest scan, and 4 to 11 minutes for a thin-slice one), says older or busy computers take longer, and if a step runs past its usual time it says it is still working, so a slow computer doesn't look frozen. This step uses one processor core at a time, so a faster graphics card doesn't speed it up.
 
 **New: the 3D model marks every cartilage gap to check.** Where short gaps in the cartilage were joined, blue balls show the spot. Untick **Join small gaps in cartilage** (in step 1) to leave those gaps open instead; pink balls then mark them. A gap can be a real separation (as in slipping rib) or faint cartilage the scan didn't pick up, so check each marked spot against the slices. The **Gap marks** button above the 3D view hides or shows them. The marks are never part of the print files; report.json lists them.

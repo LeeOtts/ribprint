@@ -223,31 +223,46 @@ def _merge_crumbs(ids: np.ndarray, n: int, vox_ml: float):
             ml[i] = 0
 
 
-def split_all(lab: np.ndarray, spacing, progress=None, chest=None) -> Pieces | None:
+def split_all(lab: np.ndarray, spacing, progress=None, chest=None, hand=None) -> Pieces | None:
     """Pieces for a label volume (1 bone, 2 cartilage, 3 disc, 4 calcium).
-    chest: (first, last+1) slice of the rib cage, if known."""
+    chest: (first, last+1) slice of the rib cage, if known.
+    hand: where tissue was painted in by hand (True), if any. Painted tissue is
+    kept in pieces of its own, apart from what the scan found, even where they
+    touch: a stroke that bridges a gap must not join two found pieces into one,
+    or deleting the painted bit (or either found piece) would silently take the
+    found tissue on the other side of it too."""
     box = _boxed(lab > 0)
     if box is None:
         return None
     (z0, z1), (y0, y1), (x0, x1) = box
     sub = lab[z0:z1, y0:y1, x0:x1]
+    if hand is not None:
+        hand = hand[z0:z1, y0:y1, x0:x1] & (sub > 0)
+        if not hand.any():
+            hand = None
+    found = sub if hand is None else np.where(hand, 0, sub).astype(sub.dtype)
     if chest is not None:
         chest = (chest[0] - z0, chest[1] - z0)
-    bone_ids, n, spine_id = split_bone(sub == 1, spacing, progress, chest)
+    bone_ids, n, spine_id = split_bone(found == 1, spacing, progress, chest)
     ids = bone_ids
     label = [0] + [1] * n
     names = ["nothing"] + ["bone"] * n
     if spine_id:
         names[spine_id] = "spine"
-    for L, name in ((2, "cartilage"), (3, "disc"), (4, "calcium")):
-        m = sub == L
-        if not m.any():
-            continue
-        cl, cn = ndi.label(m, np.ones((3, 3, 3), bool))
-        ids[m] = cl[m] + n
-        label += [L] * int(cn)
-        names += [name] * int(cn)
-        n += int(cn)
+    soft = ((2, "cartilage"), (3, "disc"), (4, "calcium"))
+    groups = [(found, soft)]
+    if hand is not None:            # painted bone is cut into its connected pieces too
+        groups.append((np.where(hand, sub, 0), ((1, "bone"),) + soft))
+    for vol, kinds in groups:
+        for L, name in kinds:
+            m = vol == L
+            if not m.any():
+                continue
+            cl, cn = ndi.label(m, np.ones((3, 3, 3), bool))
+            ids[m] = cl[m] + n
+            label += [L] * int(cn)
+            names += [name] * int(cn)
+            n += int(cn)
     vox_ml = float(np.prod(spacing)) / 1000.0
     ml = np.bincount(ids.ravel(), minlength=n + 1).astype(float) * vox_ml
     # renumber, dropping empty numbers (rib parts fully taken by the spine)

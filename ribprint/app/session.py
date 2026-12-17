@@ -23,10 +23,12 @@ from .. import mesh as meshlib
 from .. import pieces as pieceslib, scan_io, segment as seg, threemf, viewer
 
 NAMES = {0: "nothing", 1: "bone", 2: "cartilage", 3: "disc", 4: "calcium"}
+VIEW_NAMES = {"z": "top-down", "y": "front", "x": "side"}
 NO_EDIT = 255
 THREEMF_NAME = "print_model.3mf"   # one file, bone / cartilage / calcium as separate coloured parts
 WINDOWS = {"soft": (50.0, 450.0), "bone": (400.0, 1800.0)}   # (level, width) in HU
 UNDO_LIMIT = 40
+HISTORY_LIMIT = 2000
 # asking "delete all of it?" first for pieces bigger than this (ml)
 BIG_PIECE_ML = {"spine": 0.0, "bone": 60.0, "cartilage": 40.0, "disc": 40.0, "calcium": 40.0}
 # How long a step usually takes, in seconds per million voxels (fast computer, slow
@@ -66,6 +68,7 @@ class Session:
         self.chest = None         # (first, last+1) slice of the rib cage, from the automatic step
         self.last_undone_piece = 0
         self._screen = None       # where the 3D preview draws the voxels (for the lasso)
+        self.history = []         # what was done to the model, in order (see note())
         self.live = None          # while finding tissues: what's been found so far, {label: weakref to mask}
         self._stop = threading.Event()
         self.job = self._new_job("", False)
@@ -116,6 +119,46 @@ class Session:
 
     def log(self, msg):
         self.job["log"].append(str(msg))
+
+    def note(self, action, **info):
+        """Add a step to the history of what was done to the model (opening, finding,
+        every paint, erase, delete and undo), so a model that looks wrong can be
+        traced back, and a log can be shared when something goes wrong. Only
+        counts, sizes and slice numbers: never names, paths or other details."""
+        ml = float(np.prod(self.scan.spacing)) / 1000.0 if self.scan is not None else 0.0
+        if "voxels" in info and "ml" not in info:
+            info["ml"] = round(int(info["voxels"]) * ml, 2)
+        self.history.append({"time": time.strftime("%H:%M:%S"), "action": action, **info})
+        del self.history[:-HISTORY_LIMIT]
+
+    def log_text(self):
+        """The shareable log: app version, computer type, scan size and settings, and
+        the history of edits. Nothing that could name the patient or the folder."""
+        import platform
+        from .. import __version__
+        lines = [f"ribprint {__version__} log, saved {time.strftime('%Y-%m-%d %H:%M')}",
+                 f"Computer: {platform.system()} {platform.release()}, Python {platform.python_version()}"]
+        s = self.scan
+        if s is not None:
+            lines.append("Scan: {} slices of {} x {}, voxels {:.2f} x {:.2f} x {:.2f} mm".format(
+                *s.hu.shape, *s.spacing))
+        if self.auto is not None:
+            lines.append("Settings: " + json.dumps(asdict(self.settings)))
+            lines.append(f"Height kept: slices {self.z_range[0]}-{self.z_range[1]}")
+        lines.append("")
+        lines.append("What was done, in order:")
+        for h in self.history:
+            rest = ", ".join(f"{k} {v}" for k, v in h.items() if k not in ("time", "action"))
+            lines.append(f"{h['time']}  {h['action']}" + (f"  ({rest})" if rest else ""))
+        if not self.history:
+            lines.append("(nothing yet)")
+        return "\n".join(lines) + "\n"
+
+    def save_log(self, folder):
+        path = os.path.join(folder, f"ribprint log {time.strftime('%Y-%m-%d %H-%M-%S')}.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self.log_text())
+        return path
 
     def progress(self, done, text=None):
         """Report how far the current job is (done: 0..1, or None if unknown). Stops
@@ -168,6 +211,8 @@ class Session:
                 self.z_range = (0, scan.hu.shape[0])
                 self.range_by_hand = False
                 self.extra = {}
+                self.history = []
+                self.note("opened a scan", slices=int(scan.hu.shape[0]))
             self.log(f"Loaded {scan.modality} scan: {scan.hu.shape[0]} slices, "
                      f"{scan.shape_mm[2]:.0f} x {scan.shape_mm[1]:.0f} x {scan.shape_mm[0]:.0f} mm")
             if scan.phi_found:
@@ -246,6 +291,9 @@ class Session:
                 sz = scan.spacing[0]
                 self.log(f"Keeping the chest: {lo * sz:.0f}-{hi * sz:.0f} mm of the scan's {n * sz:.0f} mm. "
                          "Drag 'Keep this height' to take in more.")
+        with self.lock:
+            self.note("found bone and cartilage", bone_ml=_ml(self.auto == 1, scan.spacing),
+                      cartilage_ml=_ml(self.auto == 2, scan.spacing))
         self.log("Done. Check the slices, touch up anything that's off, then preview in 3D.")
 
     def labels(self):
@@ -294,13 +342,16 @@ class Session:
             return 0
         with self.lock:
             flat = self.edits.reshape(-1)
-            # painting tissue in can join pieces or add new ones, so the split into
-            # separate bones is worked out again; erasing only takes voxels away
-            self.undo_stack.append((idx, flat[idx].copy(), {"resplit": int(label) != 0}))
+            # painting adds pieces of its own, and erasing can cut a piece in two,
+            # so the split into separate pieces is worked out again either way (an
+            # old split would make a later delete take both halves of a cut piece)
+            self.undo_stack.append((idx, flat[idx].copy(), {"resplit": True}))
             del self.undo_stack[:-UNDO_LIMIT]
             flat[idx] = int(label)
-            if int(label) != 0:
-                self._pieces_changed()
+            self._pieces_changed()
+            self.note("erased" if int(label) == 0 else f"painted {NAMES.get(int(label), label)}",
+                      view=VIEW_NAMES.get(axis, axis), slice=int(i), brush_mm=float(radius_mm),
+                      depth=int(depth), voxels=int(idx.size))
         return int(idx.size)
 
     def _pieces_changed(self):
@@ -309,14 +360,18 @@ class Session:
 
     def ensure_pieces(self, progress=None):
         """The model split into separate bones (spine, each rib, breastbone...) and
-        the connected pieces of cartilage, discs and calcium. Worked out once and
-        kept until tissue is painted in or found again."""
+        the connected pieces of cartilage, discs and calcium. Tissue painted in by
+        hand makes pieces of its own, so deleting a painted bit never takes the
+        found tissue it touches, and a stroke across a gap never ties two found
+        pieces together for a delete. Worked out once and kept until the tissue
+        is edited or found again."""
         with self.lock:
             if self.pieces is None:
                 lab = self.labels()
                 if lab is None:
                     raise ValueError("Find tissues first")
-                self.pieces = pieceslib.split_all(lab, self.scan.spacing, progress, self.chest)
+                hand = (self.edits != NO_EDIT) & (self.edits != self.auto)
+                self.pieces = pieceslib.split_all(lab, self.scan.spacing, progress, self.chest, hand)
             return self.pieces
 
     def delete_blob(self, axis, i, col, row, force=False):
@@ -333,9 +388,10 @@ class Session:
         pid = pc.at(z, y, x) if pc is not None else 0
         if pid == 0:
             return {"deleted": 0, "message": "Nothing there to delete"}
-        return self.delete_piece(pid, self.pieces_gen, force)
+        return self.delete_piece(pid, self.pieces_gen, force,
+                                 via=f"a click on the {VIEW_NAMES.get(axis, axis)} slice {int(i)}")
 
-    def delete_piece(self, pid, gen=None, force=False):
+    def delete_piece(self, pid, gen=None, force=False, via="a click on the 3D model"):
         """Delete piece number pid (as given out with the 3D preview or by a click
         on a slice). gen must match, or the numbers are out of date."""
         with self.lock:
@@ -359,6 +415,8 @@ class Session:
             self.undo_stack.append((idx, flat[idx].copy(), {"piece": pid}))
             del self.undo_stack[:-UNDO_LIMIT]
             flat[idx] = 0
+            self.note(f"deleted a piece of {name}" if name != "spine" else "deleted the spine",
+                      by=via, voxels=int(idx.size))
         return {"deleted": int(idx.size), "ml": round(ml, 2), "label": name, "piece": pid,
                 "gen": self.pieces_gen}
 
@@ -372,6 +430,7 @@ class Session:
             if meta.get("resplit"):
                 self._pieces_changed()
             self.last_undone_piece = int(meta.get("piece", 0))
+            self.note("undo", voxels=int(idx.size))
         return True
 
     def clear_edits(self):
@@ -380,6 +439,7 @@ class Session:
                 self.edits[:] = NO_EDIT
             self.undo_stack = []
             self._pieces_changed()
+            self.note("cleared all hand edits")
 
     def set_range(self, lo, hi):
         n = self.scan.hu.shape[0]
@@ -388,6 +448,7 @@ class Session:
             raise ValueError("Keep at least two slices")
         self.z_range = (lo, hi)
         self.range_by_hand = True
+        self.note("kept a height band", slices=f"{lo}-{hi}")
 
     # ---------- meshes ----------
     def _masks(self, coarse=False):
@@ -446,6 +507,7 @@ class Session:
                 for p in viewer.parts_payload(marks, {})[0]:
                     parts.append(dict(p, onTop=True))       # also seen faintly through bone in front
             done(parts)
+            self.note("built the 3D preview")
             self.log("3D preview ready.")
         self._run("building the 3D preview", work, can_stop=True)
 
@@ -567,6 +629,7 @@ class Session:
             del self.undo_stack[:-UNDO_LIMIT]
             flat[idx] = 0
             self._pieces_changed()
+            self.note("lasso delete", kinds="+".join(NAMES[k] for k in want), voxels=int(idx.size))
         return {"voxels": int(idx.size), "ml": round(ml, 2), "deleted": int(idx.size)}
 
     def remove_specks(self, max_ml=1.0, apply=False):
@@ -597,6 +660,7 @@ class Session:
             del self.undo_stack[:-UNDO_LIMIT]
             flat[idx] = 0
             self._pieces_changed()
+            self.note("removed loose cartilage specks", pieces=out["pieces"], voxels=int(idx.size))
         out["deleted"] = int(idx.size)
         return out
 
@@ -611,7 +675,7 @@ class Session:
             report = {"made_with": "ribprint desktop app", "scale": float(scale),
                       "slices_kept": list(self.z_range), "settings": asdict(self.settings),
                       "hand_edited_voxels": int((self.edits != NO_EDIT).sum()),
-                      **self.extra, "parts": {}}
+                      **self.extra, "edit_history": list(self.history), "parts": {}}
             for name, m in placed.items():
                 m.export(os.path.join(out_dir, f"{name}.stl"))
                 report["parts"][name] = meshlib.mesh_report(m)
@@ -630,6 +694,7 @@ class Session:
             viewer.build_viewer(placed, os.path.join(out_dir, "viewer.html"), title=title, note=note)
             with open(os.path.join(out_dir, "report.json"), "w") as f:
                 json.dump(report, f, indent=2, default=float)
+            self.note("exported the print files", scale=float(scale))
             self.log(f"Exported to {out_dir}")
             self.job["result"] = {"folder": out_dir, "files": sorted(os.listdir(out_dir))}
         self._run("exporting", work)
@@ -653,6 +718,10 @@ class Session:
 
 
 # ---------- helpers ----------
+def _ml(mask, spacing):
+    return round(float(np.count_nonzero(mask)) * float(np.prod(spacing)) / 1000.0, 1)
+
+
 _SKIP_WORDS = {
     "screenshot": "picture(s) of a screen or with text burned into the image (these can show the patient's name)",
     "index": "the CD's index file (it lists the patient's name)",

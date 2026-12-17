@@ -2,6 +2,7 @@
 tissues (reporting progress, and stopping when asked), paint, delete a piece,
 undo, keep a height band, preview and export.
 Run:  python tests/test_app.py"""
+import json
 import os
 import sys
 import tempfile
@@ -212,6 +213,16 @@ def test_app_flow():
         for f in os.listdir(out):
             data = open(os.path.join(out, f), "rb").read()
             assert b"DOE^JANE" not in data and b"FAKE12345" not in data and b"Fake Hospital" not in data
+        # the log lists every step taken, in order, with no patient details or folder names
+        log = open(s.save_log(tmp), encoding="utf-8").read()
+        steps = [h["action"] for h in s.history]
+        assert steps[0] == "opened a scan" and "found bone and cartilage" in steps, steps
+        assert {"painted cartilage", "deleted a piece of cartilage", "deleted a piece of bone", "undo",
+                "lasso delete", "built the 3D preview", "exported the print files"} <= set(steps), steps
+        assert "by a click on the top-down slice" in log and "by a click on the 3D model" in log, log
+        for bad in ("DOE", "JANE", "FAKE12345", "Fake Hospital", tmp, "scan"):
+            assert bad not in log.replace("opened a scan", "").replace("Scan:", ""), bad
+        assert json.load(open(os.path.join(out, "report.json")))["edit_history"][0]["action"] == "opened a scan"
         # the 3MF holds the three parts, named, and no patient details (its insides are zipped)
         import trimesh
         import zipfile
@@ -502,6 +513,48 @@ def test_time_estimate_grows_with_scan_size():
     assert _minutes(10, 50) == "under a minute" and _minutes(240, 650) == "about 4 to 11 minutes"
 
 
+def test_delete_never_takes_found_tissue_through_paint():
+    """Painting cartilage across a gap (as when filling the joint next to the
+    breastbone) must not tie found pieces together for a delete: deleting the
+    painted bit takes only the paint, deleting a found piece takes only that piece,
+    and a piece cut in two with Erase is deleted one half at a time."""
+    from ribprint import scan_io
+    from ribprint.app.session import NO_EDIT
+    s = Session()
+    s.scan = scan_io.Scan(hu=np.zeros((30, 30, 60), np.float32), spacing=(1.0, 1.0, 1.0), origin=(0, 0, 0))
+    s.auto = np.zeros((30, 30, 60), np.uint8)
+    s.auto[10:20, 10:20, 5:20] = 1                     # breastbone
+    s.auto[12:18, 12:18, 24:34] = 2                    # rib cartilage, a gap from the bone
+    s.auto[12:18, 12:18, 40:55] = 2                    # another found piece, past a second gap
+    s.edits = np.full(s.auto.shape, NO_EDIT, np.uint8)
+    s.z_range, s.chest, s.settings = (0, 30), (0, 30), seg.Settings()
+    found = s.labels().copy()
+    # one stroke fills both gaps (and runs a little into the bone and the cartilage)
+    assert s.paint("z", 15, [[17, 15], [42, 15]], 2.0, 2, depth=3) > 0
+    painted = s.labels().copy()
+    added = (painted != 0) & (painted != found)
+    assert added[:, :, 21:23].any() and added[:, :, 35:39].any()
+    # deleting the painted bit leaves every found voxel that wasn't painted over
+    r = s.delete_blob("z", 15, 37, 15)
+    now = s.labels()
+    assert 0 < r["deleted"] == (now != painted).sum() and (now[now != painted] == 0).all(), r
+    assert ((now == found) | added).all() and (now[:, :, 35:39] == 0).all()
+    assert s.undo() and (s.labels() == painted).all()
+    # deleting one found cartilage piece leaves the paint and the other piece
+    r = s.delete_blob("z", 15, 28, 15)
+    now = s.labels()
+    assert r["label"] == "cartilage" and (now[:, :, 40:55] == painted[:, :, 40:55]).all()
+    assert (now[added] == painted[added]).all() and (now[:, :, 24:34][~added[:, :, 24:34]] == 0).all()
+    assert s.undo() and (s.labels() == painted).all()
+    # erase cuts the far piece in two: a delete then takes the clicked half only
+    s.clear_edits()
+    assert s.ensure_pieces() is not None                  # an old split is kept...
+    s.paint("x", 47, [[15, 15]], 6.0, 0, depth=1)        # ...until this erase
+    r = s.delete_blob("z", 15, 42, 15)
+    now = s.labels()
+    assert r["deleted"] == (found[:, :, 40:47] == 2).sum() and (now[12:18, 12:18, 48:55] == 2).all(), r
+
+
 if __name__ == "__main__":
     t = time.time()
     test_time_estimate_grows_with_scan_size()
@@ -510,6 +563,7 @@ if __name__ == "__main__":
     test_empty_preview_says_so()
     test_old_model_not_served_after_opening_another_scan()
     test_gap_marks_show_but_never_print()
+    test_delete_never_takes_found_tissue_through_paint()
     test_app_flow()
     test_open_nrrd_file()
     test_theme_setting_is_remembered()

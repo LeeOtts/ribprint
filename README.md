@@ -161,7 +161,13 @@ above). There is nothing to install first. Then:
    bone (it turns red), and click. Only that bone goes: ribprint splits the model into
    the spine, each rib, the breastbone and any other loose bones (the skeleton is
    otherwise one joined lump on CT, since each rib touches its vertebra). Cartilage,
-   discs and calcium go one joined piece at a time. Ctrl+Z brings it back.
+   discs and calcium go one joined piece at a time. Anything you painted in is its
+   own piece, so deleting it never takes the found cartilage or bone it touches.
+   Ctrl+Z brings it back. Delete modes switch off when you change page, so a click
+   meant to look around never deletes anything.
+   **Save a log of what was done** (step 4) writes a text file listing every step
+   (open, find, paint, erase, delete, undo) with sizes and slice numbers and no
+   patient details. Attach it when you report a problem.
    **Lasso delete**: press **Lasso delete**, pick what to remove (cartilage, bone,
    both, or everything), and draw a loop around it in the 3D view. It is shown in red
    and you are asked before anything goes; it removes everything of that kind inside

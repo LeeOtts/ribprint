@@ -228,6 +228,8 @@ def make_handler(app: App):
                     self._json({"ok": True})
                     threading.Timer(0.3, lambda: os._exit(0)).start()
                     return
+                if p == "/api/save_log":
+                    return self._json({"file": S.save_log(data["folder"])})
                 if p == "/api/anonymize":
                     S.anonymize(data["folder"])
                     return self._json({"ok": True})
