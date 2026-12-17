@@ -231,9 +231,16 @@ jobs:
           ls -l out
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"
-            # made by hand on the Releases page with no notes: fill in the usual ones
-            if [ -z "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)" ]; then
-              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file packaging/release_notes.md
+            # made by hand on the Releases page: keep any note typed there and add the
+            # usual notes below it (once)
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > typed.md
+            if ! grep -qF "$(head -n 1 packaging/release_notes.md)" typed.md; then
+              if [ -s typed.md ] && grep -q '[^[:space:]]' typed.md; then
+                { cat typed.md; printf '\n\n'; cat packaging/release_notes.md; } > notes.md
+              else
+                cp packaging/release_notes.md notes.md
+              fi
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
             fi
           else
             gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --prerelease \
