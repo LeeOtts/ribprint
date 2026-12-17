@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import threading
 import time
 import traceback
@@ -20,7 +21,7 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from .. import mesh as meshlib
-from .. import pieces as pieceslib, scan_io, segment as seg, threemf, viewer
+from .. import pieces as pieceslib, scan_io, segment as seg, threemf, tlog, viewer
 
 NAMES = {0: "nothing", 1: "bone", 2: "cartilage", 3: "disc", 4: "calcium"}
 VIEW_NAMES = {"z": "top-down", "y": "front", "x": "side"}
@@ -69,6 +70,7 @@ class Session:
         self.last_undone_piece = 0
         self._screen = None       # where the 3D preview draws the voxels (for the lasso)
         self.history = []         # what was done to the model, in order (see note())
+        self.last_report = None   # report.json of the last export, for a troubleshooting report
         self.live = None          # while finding tissues: what's been found so far, {label: weakref to mask}
         self._stop = threading.Event()
         self.job = self._new_job("", False)
@@ -90,9 +92,18 @@ class Session:
             self.job = self._new_job(task, can_stop)
             self.job["usual"] = self.usual_seconds(task)
 
+        facts = {}
+        if self.scan is not None and task != "opening the scan":
+            facts["voxels"] = int(self.scan.hu.size)
+            if task != "finding tissues" and self.z_range:
+                facts["slices_kept"] = f"{self.z_range[0]}-{self.z_range[1]}"
+        if self.job["usual"]:
+            facts["usual_seconds"] = self.job["usual"]
+
         def work():
             try:
-                fn()
+                with tlog.step(task, **facts):
+                    fn()
             except Stopped:
                 self.job["stopped"] = True
                 self.log("Stopped.")
@@ -119,6 +130,10 @@ class Session:
 
     def log(self, msg):
         self.job["log"].append(str(msg))
+        if str(msg).startswith("Warning"):
+            tlog.logger.warning(str(msg))
+        else:
+            tlog.logger.info(str(msg))
 
     def note(self, action, **info):
         """Add a step to the history of what was done to the model (opening, finding,
@@ -130,6 +145,24 @@ class Session:
             info["ml"] = round(int(info["voxels"]) * ml, 2)
         self.history.append({"time": time.strftime("%H:%M:%S"), "action": action, **info})
         del self.history[:-HISTORY_LIMIT]
+        rest = ", ".join(f"{k} {v}" for k, v in info.items())
+        tlog.logger.info(f"Model: {action}" + (f" ({rest})" if rest else ""))
+
+    def _effective(self, idx):
+        """Labels at flat voxel indices idx as shown (hand edits over found tissue)."""
+        e = self.edits.reshape(-1)[idx]
+        return np.where(e != NO_EDIT, e, self.auto.reshape(-1)[idx])
+
+    def _change(self, idx, before):
+        """What an edit did to each tissue, in ml, e.g. "bone -1.20 ml, cartilage +0.35 ml",
+        from the labels at idx before it and now. Only the touched voxels are counted."""
+        after = self._effective(idx)
+        vox_ml = float(np.prod(self.scan.spacing)) / 1000.0
+        b = np.bincount(before, minlength=256)
+        a = np.bincount(after, minlength=256)
+        out = [f"{NAMES[k]} {(int(a[k]) - int(b[k])) * vox_ml:+.2f} ml" for k in sorted(NAMES)
+               if k and a[k] != b[k]]
+        return ", ".join(out) or "no change"
 
     def log_text(self):
         """The shareable log: app version, computer type, scan size and settings, and
@@ -155,6 +188,7 @@ class Session:
         return "\n".join(lines) + "\n"
 
     def save_log(self, folder):
+        tlog.private(folder, "folder")
         path = os.path.join(folder, f"ribprint log {time.strftime('%Y-%m-%d %H-%M-%S')}.txt")
         with open(path, "w", encoding="utf-8") as f:
             f.write(self.log_text())
@@ -213,6 +247,7 @@ class Session:
                 self.extra = {}
                 self.history = []
                 self.note("opened a scan", slices=int(scan.hu.shape[0]))
+            tlog.logger.info("Scan: " + json.dumps(scan_facts(scan, folder, series_uid)))
             self.log(f"Loaded {scan.modality} scan: {scan.hu.shape[0]} slices, "
                      f"{scan.shape_mm[2]:.0f} x {scan.shape_mm[1]:.0f} x {scan.shape_mm[0]:.0f} mm")
             if scan.phi_found:
@@ -247,6 +282,7 @@ class Session:
 
         def work():
             scan = self.scan
+            tlog.logger.info("Settings: " + json.dumps(asdict(st), default=str))
             lo, hi = self.job.get("usual") or (60, 180)
             self.log(f"Finding bone, cartilage, discs and calcium… (usually {_minutes(lo, hi)} for this scan, "
                      "longer on older or busy computers)")
@@ -294,6 +330,12 @@ class Session:
         with self.lock:
             self.note("found bone and cartilage", bone_ml=_ml(self.auto == 1, scan.spacing),
                       cartilage_ml=_ml(self.auto == 2, scan.spacing))
+            ex = {k: v for k, v in self.extra.items() if k not in ("cartilage_joins", "cartilage_gaps_open")}
+            ex["cartilage_joins"] = len(self.extra.get("cartilage_joins") or [])
+            ex["cartilage_gaps_open"] = len(self.extra.get("cartilage_gaps_open") or [])
+            tlog.logger.info("Found: " + json.dumps(ex, default=str))
+            for w in self.extra.get("warnings") or []:
+                tlog.logger.warning("Shown to the user: " + str(w))
         self.log("Done. Check the slices, touch up anything that's off, then preview in 3D.")
 
     def labels(self):
@@ -345,13 +387,14 @@ class Session:
             # painting adds pieces of its own, and erasing can cut a piece in two,
             # so the split into separate pieces is worked out again either way (an
             # old split would make a later delete take both halves of a cut piece)
+            before = self._effective(idx)
             self.undo_stack.append((idx, flat[idx].copy(), {"resplit": True}))
             del self.undo_stack[:-UNDO_LIMIT]
             flat[idx] = int(label)
             self._pieces_changed()
             self.note("erased" if int(label) == 0 else f"painted {NAMES.get(int(label), label)}",
                       view=VIEW_NAMES.get(axis, axis), slice=int(i), brush_mm=float(radius_mm),
-                      depth=int(depth), voxels=int(idx.size))
+                      depth=int(depth), voxels=int(idx.size), change=self._change(idx, before))
         return int(idx.size)
 
     def _pieces_changed(self):
@@ -412,11 +455,12 @@ class Session:
             if idx.size == 0:
                 return {"deleted": 0, "message": "That piece is already deleted"}
             flat = self.edits.reshape(-1)
+            before = self._effective(idx)
             self.undo_stack.append((idx, flat[idx].copy(), {"piece": pid}))
             del self.undo_stack[:-UNDO_LIMIT]
             flat[idx] = 0
             self.note(f"deleted a piece of {name}" if name != "spine" else "deleted the spine",
-                      by=via, voxels=int(idx.size))
+                      by=via, voxels=int(idx.size), change=self._change(idx, before))
         return {"deleted": int(idx.size), "ml": round(ml, 2), "label": name, "piece": pid,
                 "gen": self.pieces_gen}
 
@@ -426,11 +470,13 @@ class Session:
             if not self.undo_stack:
                 return False
             idx, prev, meta = self.undo_stack.pop()
+            before = self._effective(idx) if self.auto is not None else None
             self.edits.reshape(-1)[idx] = prev
             if meta.get("resplit"):
                 self._pieces_changed()
             self.last_undone_piece = int(meta.get("piece", 0))
-            self.note("undo", voxels=int(idx.size))
+            self.note("undo", voxels=int(idx.size),
+                      **({"change": self._change(idx, before)} if before is not None else {}))
         return True
 
     def clear_edits(self):
@@ -625,11 +671,13 @@ class Session:
             if not apply or idx.size == 0:
                 return {"voxels": int(idx.size), "ml": round(ml, 2), "deleted": 0}
             flat = self.edits.reshape(-1)
+            before = self._effective(idx)
             self.undo_stack.append((idx, flat[idx].copy(), {"resplit": True}))
             del self.undo_stack[:-UNDO_LIMIT]
             flat[idx] = 0
             self._pieces_changed()
-            self.note("lasso delete", kinds="+".join(NAMES[k] for k in want), voxels=int(idx.size))
+            self.note("lasso delete", kinds="+".join(NAMES[k] for k in want), voxels=int(idx.size),
+                      change=self._change(idx, before))
         return {"voxels": int(idx.size), "ml": round(ml, 2), "deleted": int(idx.size)}
 
     def remove_specks(self, max_ml=1.0, apply=False):
@@ -656,11 +704,13 @@ class Session:
             if not apply or idx.size == 0:
                 return out
             flat = self.edits.reshape(-1)
+            before = self._effective(idx)
             self.undo_stack.append((idx, flat[idx].copy(), {"resplit": True}))
             del self.undo_stack[:-UNDO_LIMIT]
             flat[idx] = 0
             self._pieces_changed()
-            self.note("removed loose cartilage specks", pieces=out["pieces"], voxels=int(idx.size))
+            self.note("removed loose cartilage specks", pieces=out["pieces"], voxels=int(idx.size),
+                      change=self._change(idx, before))
         out["deleted"] = int(idx.size)
         return out
 
@@ -668,7 +718,14 @@ class Session:
         """Save the print files into a new folder of their own inside `where`, named
         after the title and the date and time, so exports never mix or overwrite."""
         def work():
+            tlog.private(where, "folder")
             out_dir = new_export_folder(where, title)
+            tlog.private(out_dir, "folder")
+            try:
+                tlog.logger.info(f"Space free where the files go: "
+                                 f"{shutil.disk_usage(out_dir).free / 2**30:.1f} GB")
+            except OSError:
+                pass
             self.log("Building full-detail print files…")
             placed = meshlib.place_for_printing(self._meshes(coarse=False, share=(0.0, 0.75)), float(scale))
             self.progress(0.8, "Saving the print files")
@@ -694,12 +751,17 @@ class Session:
             viewer.build_viewer(placed, os.path.join(out_dir, "viewer.html"), title=title, note=note)
             with open(os.path.join(out_dir, "report.json"), "w") as f:
                 json.dump(report, f, indent=2, default=float)
+            self.last_report = report
+            tlog.logger.info("Print files: " + json.dumps(
+                {"files": sorted(os.listdir(out_dir)), "parts": report["parts"]}, default=float))
             self.note("exported the print files", scale=float(scale))
             self.log(f"Exported to {out_dir}")
             self.job["result"] = {"folder": out_dir, "files": sorted(os.listdir(out_dir))}
         self._run("exporting", work)
 
     def anonymize(self, out_dir):
+        tlog.private(out_dir, "folder")
+
         def work():
             if self.source_file:
                 f = scan_io.anonymize_volume_file(self.source_file, out_dir)
@@ -718,6 +780,27 @@ class Session:
 
 
 # ---------- helpers ----------
+def scan_facts(scan, folder="", series_uid=None):
+    """What the troubleshooting log may say about a scan: its size and spacing and
+    the kind of series (known scan words only). Never names, dates, IDs or tags."""
+    nz, ny, nx = scan.hu.shape
+    one_file = (series_uid or "").startswith(scan_io.FILE_PREFIX) or scan_io.is_volume_file(folder or "")
+    if one_file:
+        name = ((series_uid or "")[len(scan_io.FILE_PREFIX):] or folder or "").lower()
+        ext = next((e for e in sorted(scan_io.VOLUME_EXTS, key=len, reverse=True) if name.endswith(e)), "?")
+        kind = f"{ext} file, named with: {scan_io.safe_series_name(os.path.splitext(scan.description)[0])}"
+    else:
+        kind = "DICOM series: " + scan_io.safe_series_name(scan.description)
+    sample = scan.hu[::max(1, nz // 20), ::4, ::4]
+    modality = scan.modality if scan.modality in ("CT", "MR", "PT", "NM", "CR", "DX", "OT") else "other"
+    return {"kind": kind, "modality": modality,
+            "slices": nz, "rows": ny, "columns": nx,
+            "spacing_mm": [round(float(v), 3) for v in scan.spacing],
+            "size_mm": [float(v) for v in scan.shape_mm], "million_voxels": round(scan.hu.size / 1e6, 1),
+            "values": [round(float(sample.min())), round(float(sample.max()))],
+            "patient_detail_fields_found": len(scan.phi_found)}
+
+
 def _ml(mask, spacing):
     return round(float(np.count_nonzero(mask)) * float(np.prod(spacing)) / 1000.0, 1)
 

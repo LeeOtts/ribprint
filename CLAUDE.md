@@ -27,6 +27,11 @@ syndrome, looking at a model of their own body.
      drops overlays, and leaves out files that can't be cleaned (DICOMDIR, screenshots,
      burned-in text, non-image files), and the app reports what it left out. Keep it
      that strict. Widen it rather than add a fixed list of tags.
+   - The troubleshooting log (`tlog.py`) is shared on public issues. Every line goes
+     through `tlog.scrub` (paths, user and computer names, e-mails, UIDs), and paths the
+     user picks are registered with `tlog.private` before anything can log them. Never
+     log DICOM values or free-text series names (use `scan_io.safe_series_name`).
+     `test_troubleshooting_log_keeps_patient_details_out` must keep passing.
 3. **Builds.** Windows, macOS and Linux builds must all pass on every push to main.
 
 ## Commands

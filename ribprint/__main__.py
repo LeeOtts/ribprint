@@ -1,7 +1,9 @@
 """Command line:  python -m ribprint SCAN_FOLDER OUTPUT_FOLDER [options]"""
 import argparse
 
-from . import pipeline, scan_io, segment
+import json
+
+from . import pipeline, scan_io, segment, tlog
 
 
 def main():
@@ -35,6 +37,14 @@ def main():
     p.add_argument("--title", default="3D model from CT scan", help="title shown in viewer.html")
     p.add_argument("--no-viewer", action="store_true", help="don't make viewer.html")
     a = p.parse_args()
+    tlog.private(a.scan, "scan")
+    if a.out:
+        tlog.private(a.out, "folder")
+    if a.anonymize_to:
+        tlog.private(a.anonymize_to, "folder")
+    tlog.setup(track_run=False)
+    tlog.logger.info("Command line: " + json.dumps({k: v for k, v in vars(a).items()
+                                                    if k not in ("scan", "out", "anonymize_to", "title")}))
 
     if a.list:
         for s in scan_io.list_series(a.scan):
@@ -57,9 +67,13 @@ def main():
                          find_discs=not a.no_discs, find_calcium=not a.no_calcium,
                          calc_hu=a.calcium_hu, calc_peak_hu=a.calcium_hu + 100,
                          keep_shoulders=a.keep_shoulders, join_cart_gaps=not a.leave_cartilage_gaps)
-    pipeline.convert(a.scan, a.out, region=a.region, z_range_mm=a.z_range, settings=s,
-                     seeds_vox=a.seed, scale=a.scale, smooth_iters=a.smooth,
-                     make_viewer=not a.no_viewer, viewer_title=a.title)
+    def log(msg):
+        print(msg, flush=True)
+        tlog.logger.info(str(msg))
+    with tlog.step("converting (command line)"):
+        pipeline.convert(a.scan, a.out, region=a.region, z_range_mm=a.z_range, settings=s,
+                         seeds_vox=a.seed, scale=a.scale, smooth_iters=a.smooth,
+                         make_viewer=not a.no_viewer, viewer_title=a.title, log=log)
 
 
 if __name__ == "__main__":

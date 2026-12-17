@@ -281,6 +281,24 @@ def run(report_path: str | None = None) -> int:
             httpd.shutdown()
     check("app's local server", server)
 
+    def troubleshooting_log():
+        from ribprint import tlog
+        folder = tempfile.mkdtemp(prefix="ribprint-log-")
+        path = tlog.setup(folder=folder)
+        assert path, "the log file could not be made"
+        scan = os.path.join(os.path.expanduser("~"), "Scans", "SELFTEST FAKE NAME 1970", "chest.nrrd")
+        tlog.private(scan)
+        tlog.logger.info(f"Opening {scan}")
+        mem, info = tlog.memory(), tlog.system_info()
+        assert mem.get("peak_mb") or mem.get("in_use_mb"), f"memory use unknown: {mem}"
+        assert info.get("memory_gb"), f"computer memory unknown: {info}"
+        text = tlog.report_text("selftest")
+        assert "SELFTEST FAKE NAME" not in text and os.path.expanduser("~") not in text, "a path leaked"
+        assert "Opening <scan>" in text, "log line missing from the report"
+        tlog.closed_normally()
+        return f"{info['cpu_cores']} cores, {info['memory_gb']} GB, app using {mem}"
+    check("troubleshooting log (memory, computer facts, privacy filter)", troubleshooting_log)
+
     def licenses():
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "licenses.txt")
         if not getattr(sys, "frozen", False) and not os.path.exists(path):

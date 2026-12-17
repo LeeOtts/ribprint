@@ -1,4 +1,14 @@
-### New in this version (since 0.3.18)
+### New in this version (since 0.3.20)
+
+**New: a troubleshooting report you can share.** If something goes wrong, press **Troubleshooting report…** (in step 4, or in the box that says what went wrong). It shows you everything in it first, then you can **Copy** it or **Save** it as a file, and paste or drag it into a problem report on GitHub. ribprint never sends it anywhere. It has no scan, no pictures and no patient details, and folder and file names (which often hold names) are replaced with `<scan>`, `<folder>` and `~`.
+
+**New: a proper troubleshooting log.** ribprint now records, with times: the kind of computer (system, processor, memory), the scan's size and spacing, the settings, how long each step took and how much memory it used, every paint, erase, delete, lasso and undo with how much bone and cartilage it changed, warnings, and errors with their details, including errors inside the app's page. It is kept across restarts and capped at about 6 MB. Before, the log was wiped every time the app started, so the cause of a crash was gone by the time you looked.
+
+**New: crashes outside Python are caught.** If the app closes suddenly (for example in the window or a library), ribprint records what it can, and next time it starts it says so and offers a troubleshooting report.
+
+**Changed: the error box no longer asks for a screenshot,** which could show your scan. It offers the troubleshooting report instead.
+
+### Earlier changes (0.3.20)
 
 **New: the app tells you when a newer version is out.** A few seconds after it starts, ribprint asks GitHub for the list of ribprint versions. If there is a newer one, a small note at the bottom right says so, with a button to the download page. It never stops or interrupts anything, and if you're offline it says nothing. Nothing about you, your computer or your scans is sent. Turn it off in the About box ("Check for a newer version when ribprint starts"), or press "Skip this version" to stop hearing about one version.
 
@@ -62,4 +72,4 @@ Run `tar -xzf ribprint-linux.tar.gz && ./ribprint`. It opens in your web browser
 
 Everything runs on your own computer. Scans are never uploaded.
 
-If the app won't start, the log file says why: Windows `%LOCALAPPDATA%\ribprint\ribprint-log.txt`, Mac `~/Library/Logs/ribprint/ribprint-log.txt`, Linux `~/.cache/ribprint/ribprint-log.txt`.
+If the app won't start, the troubleshooting log says why: Windows `%LOCALAPPDATA%\ribprint\ribprint-log.txt`, Mac `~/Library/Logs/ribprint/ribprint-log.txt`, Linux `~/.cache/ribprint/ribprint-log.txt`.

@@ -617,8 +617,154 @@ def test_delete_never_takes_found_tissue_through_paint():
     assert r["deleted"] == (found[:, :, 40:47] == 2).sum() and (now[12:18, 12:18, 48:55] == 2).all(), r
 
 
+def _api(base, key, path, body=None):
+    import urllib.request
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(base + "/api/" + path, data=data, method="GET" if body is None else "POST",
+                                 headers={"X-Ribprint-Key": key, "Content-Type": "application/json"})
+    try:
+        return json.loads(urllib.request.urlopen(req, timeout=60).read())
+    except urllib.error.HTTPError as e:
+        return json.loads(e.read())
+
+
+def _wait_http(base, key):
+    while True:
+        st = _api(base, key, "status")
+        if not st["busy"]:
+            assert not st["error"], st
+            return st
+        time.sleep(0.2)
+
+
+def test_troubleshooting_log_keeps_patient_details_out():
+    """The troubleshooting log and report record each step (with timings and memory),
+    every edit with what it did to each tissue, and errors, but never the patient's
+    name, ID, birth date, the scan's UIDs, the home folder or folder and file names.
+    A fake patient is planted everywhere it could leak from: the DICOM header, the
+    series name, the scan folder's name, the home folder and the export folder."""
+    import pydicom
+    from ribprint import tlog
+    from ribprint.app.server import App, start
+    with tempfile.TemporaryDirectory() as tmp:
+        home = os.path.join(tmp, "Users", "Jane Testpatient")
+        old_env = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
+        os.environ["HOME"] = os.environ["USERPROFILE"] = home
+        try:
+            logs = os.path.join(tmp, "logs")
+            tlog.setup(folder=logs)
+            src = os.path.join(home, "Downloads", "DOE JANE 19800101 MRN FAKE12345")
+            R.write_dicom(R.build(noise_sd=25), src)
+            uids = set()
+            for f in os.listdir(src):
+                ds = pydicom.dcmread(os.path.join(src, f))
+                ds.SeriesDescription = "CHEST WO Dr Quackenbush DOE JANE"
+                uids |= {str(ds.StudyInstanceUID), str(ds.SeriesInstanceUID), str(ds.SOPInstanceUID)}
+                ds.save_as(os.path.join(src, f))
+            out = os.path.join(home, "Jane Testpatient prints")
+            os.makedirs(out)
+            app = App()
+            httpd, url = start(app, 0)
+            base, key = url.split("/?")[0], app.token
+            try:
+                assert _api(base, key, "open", {"folder": src})["ok"]
+                _wait_http(base, key)
+                _api(base, key, "find", {"settings": {}})
+                _wait_http(base, key)
+                n = app.session.scan.hu.shape
+                assert _api(base, key, "paint", {"axis": "z", "i": n[0] // 2, "points": [[n[2] // 2, n[1] // 2]],
+                                                 "radius_mm": 4, "label": 2})["changed"] > 0
+                assert _api(base, key, "paint", {"axis": "z", "i": n[0] // 2, "points": [[n[2] // 2, n[1] // 2]],
+                                                 "radius_mm": 6, "label": 0})["changed"] > 0
+                assert _api(base, key, "undo", {})["undone"]
+                _api(base, key, "export", {"folder": out, "title": "Jane Testpatient model"})
+                _wait_http(base, key)
+                # failures are logged with what went wrong, but not where
+                bad = os.path.join(home, "Desktop", "DOE JANE missing scan")
+                _api(base, key, "open", {"folder": bad})
+                while _api(base, key, "status")["busy"]:
+                    time.sleep(0.1)
+                assert _api(base, key, "status")["error"]
+                _api(base, key, "client_error", {"message": f"TypeError at file:///{home}/x.js and {src}"})
+                rep = _api(base, key, "report")
+                saved = _api(base, key, "save_report", {"folder": out, "text": rep["text"]})["file"]
+            finally:
+                httpd.shutdown()
+            texts = {"report": rep["text"], "saved report": open(saved, encoding="utf-8").read()}
+            for f in os.listdir(logs):
+                texts[f] = open(os.path.join(logs, f), encoding="utf-8", errors="replace").read()
+            banned = ["DOE", "JANE", "Testpatient", "FAKE12345", "19800101", "1980", "Quackenbush",
+                      "Fake Hospital", home, tmp, tmp.replace("\\", "/"), *uids]
+            import re
+            for name, t in texts.items():
+                for b in banned:      # as a whole word ("does" is fine, "DOE" is not)
+                    m = re.search(r"(?<![A-Za-z0-9])" + re.escape(b) + r"(?![A-Za-z0-9])", t, re.IGNORECASE)
+                    assert not m, (name, b, t[max(0, m.start() - 200):m.start() + 200])
+            log = texts["report"]
+            for want in ("Computer:", "Scan:", "spacing_mm", "DICOM series: CHEST WO", "Settings:",
+                         "Step finished: finding tissues", "Step finished: exporting", "Model: painted cartilage",
+                         "Model: erased", "Model: undo", "cartilage +", "memory now", "Print files:",
+                         "Step failed: opening the scan", "Error in the app page", "<scan>", "<folder>",
+                         "== report.json of the last export =="):
+                assert want in log, want
+            assert not rep["too_long_to_paste"], len(rep["text"])
+        finally:
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
+def test_scrub_paths_and_ids():
+    from ribprint import tlog
+    cases = [r"C:\Users\Jane Doe\AppData\Local\Temp\_MEI1\ribprint\app\session.py",
+             r"D:\Patients\Jane Doe 1970\IM0001", "/Volumes/USB STICK/Jane/scan.nrrd", "/media/jane/CD/DICOMDIR",
+             r"\\fileserver\scans\Jane\x", "jane.doe@example.com", "1.2.840.113619.2.55.3.604688.1",
+             "/Users/jane/Desktop/a.nrrd", "/home/jane/scans"]
+    for c in cases:
+        out = tlog.scrub(f'File "{c}", line 3')
+        assert "jane" not in out.lower() and "1970" not in out and "113619" not in out, (c, out)
+    assert "session.py" in tlog.scrub(f'File "{cases[0]}"')           # tracebacks still say which file
+    assert tlog.scrub("ribprint 0.3.21, spacing 0.7 mm") == "ribprint 0.3.21, spacing 0.7 mm"
+
+
+def test_log_is_capped_and_crashes_are_caught():
+    """The log rotates (three files at most) and a crash outside Python is found at the
+    next start, scrubbed, while a normal close is not reported as one."""
+    import subprocess
+    root = os.path.dirname(HERE)
+    with tempfile.TemporaryDirectory() as tmp:
+        def run(code):
+            return subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\n" % root
+                                   + "from ribprint import tlog\n" + code], capture_output=True, text=True,
+                                  timeout=120)
+        r = run(f"tlog.setup(folder={tmp!r})\ntlog.MAX_BYTES\n"
+                "line = 'x' * 1000\nfor i in range(7000): tlog.logger.info(line)\ntlog.closed_normally()")
+        assert r.returncode == 0, r.stderr
+        files = sorted(f for f in os.listdir(tmp) if f.startswith(tlog_name()))
+        sizes = [os.path.getsize(os.path.join(tmp, f)) for f in files]
+        assert len(files) == 3 and max(sizes) <= 2_100_000, (files, sizes)
+        r = run(f"tlog.setup(folder={tmp!r})\nprint(bool(tlog.last_run_unclean()))\ntlog.closed_normally()")
+        assert r.stdout.strip() == "False", (r.stdout, r.stderr)
+        r = run(f"tlog.setup(folder={tmp!r})\nimport faulthandler\nfaulthandler._sigsegv()")
+        assert r.returncode != 0
+        r = run(f"tlog.setup(folder={tmp!r})\nu = tlog.last_run_unclean()\n"
+                "print(u is not None and 'Fatal Python error' in u['crash_text'])\n"
+                "print('Crash recorded' in tlog.report_text('', None, u) or 'Fatal' in tlog.report_text('', None, u))")
+        assert r.stdout.split() == ["True", "True"], (r.stdout, r.stderr)
+
+
+def tlog_name():
+    from ribprint import tlog
+    return tlog.LOG_NAME
+
+
 if __name__ == "__main__":
     t = time.time()
+    test_scrub_paths_and_ids()
+    test_log_is_capped_and_crashes_are_caught()
+    test_troubleshooting_log_keeps_patient_details_out()
     test_time_estimate_grows_with_scan_size()
     test_picks_soft_tissue_series()
     test_list_series_skips_unreadable_header()

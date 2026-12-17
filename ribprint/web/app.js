@@ -186,9 +186,10 @@ function showProblem(title, text, hint = "You can try again, or try other settin
   $("#workTime").textContent = hint;
   $("#workNext").textContent = "";
   const b = $("#btnStop"); b.textContent = "Close"; b.hidden = false; b.disabled = false;
+  $("#btnProblemReport").hidden = false;
 }
 $("#btnStop").onclick = async () => {
-  if ($("#work").classList.contains("err")) { $("#work").hidden = true; return; }
+  if ($("#work").classList.contains("err")) { $("#work").hidden = true; $("#btnProblemReport").hidden = true; return; }
   chain = [];
   $("#btnStop").disabled = true; $("#workStep").textContent = "Stopping after this step…"; $("#workNext").textContent = "";
   try { await api("stop", {}); } catch (_) { /* it already finished */ }
@@ -216,7 +217,8 @@ async function waitForJob() {
         await viewer3d.setParts([], false); had3d = false; if (st.page === "view") setPage("scan");
       }
       chain = []; showProblem("Something went wrong while " + s.task, s.error,
-        "You can try again or try other settings. If it keeps happening, a screenshot of this box helps find the cause.");
+        "You can try again or try other settings. If it keeps happening, a troubleshooting report helps find the cause " +
+        "(it has no scan or patient details; please don't share screenshots of your scan).");
       setLog("Problem while " + s.task + ": " + s.error, true);
     } else if (s.stopped) {
       chain = []; $("#work").hidden = true; setLog("Stopped. Nothing was changed by the step you stopped.");
@@ -816,3 +818,68 @@ $("#about").onclick = e => { if (e.target.id === "about") $("#btnAboutClose").cl
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !$("#about").hidden) { e.stopImmediatePropagation(); $("#btnAboutClose").click(); }
 }, true);
+
+// ---------- troubleshooting: page errors go to the log, and the report the user can share ----------
+// The report is made on this computer, shown in full, and only copied or saved when the user
+// says so. ribprint never sends it anywhere.
+let pageErrors = 0;
+function logPageError(message) {
+  if (++pageErrors > 30) return;            // one broken loop mustn't fill the log
+  api("client_error", { message: String(message).slice(0, 4000) }).catch(() => {});
+}
+window.addEventListener("error", e => logPageError(`${e.message} (${(e.filename || "").split("/").pop()}:${e.lineno}:${e.colno})` +
+  (e.error && e.error.stack ? "\n" + e.error.stack : "")));
+window.addEventListener("unhandledrejection", e => logPageError("Unhandled: " + ((e.reason && (e.reason.stack || e.reason.message)) || e.reason)));
+(function pageInfo() {
+  let webgl = "none";
+  try {
+    const gl = document.createElement("canvas").getContext("webgl");
+    if (gl) {
+      const d = gl.getExtension("WEBGL_debug_renderer_info");
+      webgl = d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : "WebGL 1";
+    }
+  } catch (_) { /* no WebGL */ }
+  api("client_info", { browser: navigator.userAgent, screen: `${screen.width}x${screen.height}`,
+    scale: String(window.devicePixelRatio || 1), webgl }).catch(() => {});
+})();
+
+async function openReport() {
+  $("#crashNote").hidden = true;
+  $("#report").hidden = false;
+  const t = $("#reportText"); t.value = "Putting the report together…"; $("#reportNote").textContent = "";
+  try {
+    const r = await api("report");
+    t.value = r.text;
+    $("#reportNote").textContent = r.too_long_to_paste
+      ? "This report is too long to paste into a GitHub issue. Save it as a file, then drag the file into the issue."
+      : `${r.text.split("\n").length} lines.`;
+    api("forget_last_run", {}).catch(() => {});
+  } catch (e) { t.value = "Couldn't make the report: " + e.message; }
+  t.scrollTop = 0; $("#btnReportCopy").focus();
+}
+$("#btnReport").onclick = openReport;
+$("#btnProblemReport").onclick = openReport;
+$("#btnCrashReport").onclick = openReport;
+$("#btnCrashClose").onclick = () => { $("#crashNote").hidden = true; api("forget_last_run", {}).catch(() => {}); };
+$("#btnReportClose").onclick = () => { $("#report").hidden = true; };
+$("#report").onclick = e => { if (e.target.id === "report") $("#btnReportClose").click(); };
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("#report").hidden) { e.stopImmediatePropagation(); $("#btnReportClose").click(); }
+}, true);
+$("#btnReportCopy").onclick = async () => {
+  const t = $("#reportText");
+  let ok = false;
+  try { await navigator.clipboard.writeText(t.value); ok = true; } catch (_) { /* older window: copy the selection */ }
+  if (!ok) { t.focus(); t.select(); try { ok = document.execCommand("copy"); } catch (_) { ok = false; } }
+  $("#reportNote").textContent = ok ? "Copied. Paste it into the GitHub issue (Ctrl+V, or Cmd+V on a Mac)."
+                                    : "Couldn't copy by itself: click in the report, select all (Ctrl+A), then copy (Ctrl+C).";
+};
+$("#btnReportSave").onclick = async () => {
+  const folder = await chooseFolder("Choose where to save the troubleshooting report");
+  if (!folder) return;
+  try {
+    const r = await api("save_report", { folder, text: $("#reportText").value });
+    $("#reportNote").textContent = "Saved: " + r.file;
+  } catch (e) { $("#reportNote").textContent = "Couldn't save it: " + e.message; }
+};
+api("last_run").then(r => { if (r.unclean) $("#crashNote").hidden = false; }).catch(() => {});

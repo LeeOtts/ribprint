@@ -13,6 +13,7 @@ import time
 import traceback
 import webbrowser
 
+from .. import tlog
 from .server import App, start
 
 
@@ -132,15 +133,24 @@ def main():
     ap.add_argument("--no-open", action="store_true", help="just print the address (for testing)")
     a = ap.parse_args()
 
+    tlog.setup(console=True)
     app = App()
     httpd, url = start(app, a.port)
+    serve(app, httpd, url, a)       # an error here leaves the log saying the app didn't close normally
+    tlog.closed_normally()
+
+
+def serve(app, httpd, url, a):
     if not a.browser and not a.no_open:
         try:
+            tlog.logger.info("Opening the app window (pywebview)")
             open_window(app, url)
             httpd.shutdown()
             return
         except Exception as e:  # no window toolkit available: fall back to the browser
+            tlog.logger.warning(f"App window not available, using the browser instead: {e}")
             print(f"(App window not available: {e}. Opening in your browser instead.)")
+    tlog.logger.info("Running in the web browser")
     print("ribprint is running at:", url, flush=True)
     print("Keep this window open while you use it. Press Ctrl+C to quit.", flush=True)
     if not a.no_open:

@@ -42,10 +42,32 @@ These links always give the newest test build (all the files are on the
 The app takes 10 to 20 seconds to open, because it unpacks itself first. Double-click
 it only once. Everything runs on your computer; scans are never uploaded.
 
-If it won't start, the log file says why:
+If something goes wrong, press **Troubleshooting report…** (step 4, or the button in
+the error box) and see [Reporting a problem](#reporting-a-problem). If the app won't
+start at all, the troubleshooting log says why:
 Windows `%LOCALAPPDATA%\ribprint\ribprint-log.txt`,
 Mac `~/Library/Logs/ribprint/ribprint-log.txt`,
 Linux `~/.cache/ribprint/ribprint-log.txt`.
+
+## Reporting a problem
+ribprint keeps a troubleshooting log on your computer. It records the app version, the
+kind of computer (system, processor, memory), the scan's size and spacing, the settings,
+how long each step took and how much memory it used, every paint, erase, delete, lasso
+and undo with how much bone and cartilage it changed, warnings, and errors with their
+details. It is capped at about 6 MB (the oldest part is dropped first). If ribprint
+crashes in a way Python can't catch, it records what it can and offers a report the next
+time it starts.
+
+**Troubleshooting report…** puts that together with the last export's report.json and
+shows you **all of it** before anything is copied or saved. ribprint never sends it
+anywhere. Paste it (or drag the saved file) into a
+[new issue](https://github.com/LeeOtts/ribprint/issues/new/choose).
+
+The log never holds patient names, IDs, dates, scan header details or pictures. Folder
+and file names are replaced with `<scan>`, `<folder>`, `~` (your home folder) and
+`<path>`, because they often contain names. A test plants a fake patient everywhere a
+detail could slip in and fails if any of it shows up. Still, read the report before you
+share it: everything posted on GitHub is public.
 
 ## What you get
 

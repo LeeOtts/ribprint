@@ -100,6 +100,7 @@
       <button id="btnExport" class="primary wide" disabled>Export print files…</button>
       <button id="btnAnon" class="wide" disabled>Save scan copy without patient details…</button>
       <button id="btnLog" class="wide" title="A text file listing every step (open, find, paint, erase, delete, undo) with sizes and slice numbers, no patient details. Share it when reporting a problem.">Save a log of what was done…</button>
+      <button id="btnReport" class="wide" title="Everything needed to look into a problem (this computer, what was done, timings, errors), with no scan, pictures or patient details. You see all of it before it is copied or saved.">Troubleshooting report…</button>
     </section>
   </aside>
 
@@ -119,7 +120,7 @@
         <p id="workLive" class="muted"></p>
         <p id="workTime" class="muted"></p>
         <p id="workNext" class="muted"></p>
-        <div class="wbtn"><button id="btnStop">Stop</button></div>
+        <div class="wbtn"><button id="btnProblemReport" hidden>Troubleshooting report…</button><button id="btnStop">Stop</button></div>
       </div>
     </div>
   </section>
@@ -138,6 +139,23 @@
   <button id="btnUpdateGet" class="primary" title="Open the download page in your web browser">Download page</button>
   <button id="btnUpdateSkip" title="Don't mention this version again">Skip this version</button>
   <button id="btnUpdateClose" title="Hide this note until next time" aria-label="Hide">×</button></div>
+
+<div id="crashNote" hidden role="status"><span>ribprint didn't close normally last time. It may have crashed, or the computer was shut down while it was open. A troubleshooting report can help find out why.</span>
+  <button id="btnCrashReport" class="primary">Troubleshooting report…</button>
+  <button id="btnCrashClose" title="Hide this note" aria-label="Hide">×</button></div>
+
+<div id="report" hidden role="dialog" aria-modal="true" aria-labelledby="reportTitle"><div class="box">
+  <h2 id="reportTitle">Troubleshooting report</h2>
+  <p>This is <b>everything</b> that will be copied or saved. Nothing is sent anywhere by ribprint: you choose where it goes.
+    It has no scan, no pictures and no patient details, and folder and file names are replaced with
+    <code>&lt;scan&gt;</code>, <code>&lt;folder&gt;</code>, <code>~</code> and <code>&lt;path&gt;</code>.
+    Please read it first, and remove anything you'd rather not share.</p>
+  <p class="muted">To report a problem, open a new issue at github.com/LeeOtts/ribprint/issues and paste the report
+    there, or drag the saved file in. Everything posted there is public.</p>
+  <textarea id="reportText" spellcheck="false" aria-label="The report"></textarea>
+  <p id="reportNote" class="muted"></p>
+  <div class="row2"><button id="btnReportCopy" class="primary">Copy</button><button id="btnReportSave">Save as a file…</button>
+    <button id="btnReportClose">Close</button></div></div></div>
 
 <div id="dialog" hidden><div class="box"><p id="dlgText"></p><input id="dlgInput" spellcheck="false">
   <div class="row2"><button id="dlgOk" class="primary">OK</button><button id="dlgCancel">Cancel</button></div></div></div>

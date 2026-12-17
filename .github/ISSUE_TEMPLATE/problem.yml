@@ -19,6 +19,15 @@ body:
       options: [Windows, Mac, Linux]
     validations:
       required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Troubleshooting report (if you can)
+      description: |
+        In ribprint, press **Troubleshooting report…** (in step 4, or in the error box), read it, then press **Copy** and paste it here.
+        If it's too long to paste, save it as a file and drag the file in here. It has no scan or patient details,
+        and folder names are replaced with <scan>, <folder> and ~, but please read it first.
+      render: text
   - type: input
     id: scan
     attributes:

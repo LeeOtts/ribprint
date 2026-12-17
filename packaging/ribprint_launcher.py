@@ -1,9 +1,7 @@
 """Entry point for the packaged app (ribprint.exe / ribprint.app / ribprint).
 
-A packaged app has no console window, so messages go to a log file:
-  Windows: %LOCALAPPDATA%\\ribprint\\ribprint-log.txt
-  Mac:     ~/Library/Logs/ribprint/ribprint-log.txt
-  Linux:   ~/.cache/ribprint/ribprint-log.txt
+A packaged app has no console window, so messages go to the troubleshooting
+log (see ribprint/tlog.py for where it is kept and what it may contain).
 If the app cannot start, a message box says so and points to that file."""
 import json
 import multiprocessing
@@ -13,27 +11,17 @@ import sys
 import traceback
 
 
-def log_folder():
-    if sys.platform == "win32":
-        return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ribprint")
-    if sys.platform == "darwin":
-        return os.path.expanduser("~/Library/Logs/ribprint")
-    return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "ribprint")
-
-
 def use_log_file():
-    """Send messages to the log file when there is no console to show them."""
-    if sys.stdout is not None and hasattr(sys.stdout, "isatty") and sys.stdout.isatty():
-        return None
+    """Start the troubleshooting log (ribprint/tlog.py). Without a console, print()
+    output and stray errors go to it too. Returns the log file's path or None."""
+    console = sys.stdout is not None and hasattr(sys.stdout, "isatty") and sys.stdout.isatty()
     try:
-        folder = log_folder()
-        os.makedirs(folder, exist_ok=True)
-        path = os.path.join(folder, "ribprint-log.txt")
-        fh = open(path, "w", encoding="utf-8", buffering=1)
-    except OSError:
-        fh, path = open(os.devnull, "w"), None
-    sys.stdout = sys.stderr = fh
-    return path
+        from ribprint import tlog
+        return tlog.setup(console=console, capture_std=not console)
+    except Exception:
+        if not console:
+            sys.stdout = sys.stderr = open(os.devnull, "w")
+        return None
 
 
 def show_error(text):
@@ -69,7 +57,13 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except BaseException:
-        traceback.print_exc()
+        try:
+            from ribprint import tlog
+            if not tlog.logger.handlers:
+                raise RuntimeError("no log")
+            tlog.logger.critical("ribprint stopped with an error:\n" + traceback.format_exc())
+        except Exception:
+            traceback.print_exc()
         if not helper:
             msg = "ribprint could not start.\n\n" + traceback.format_exc(limit=4)[-1500:]
             if log_path:

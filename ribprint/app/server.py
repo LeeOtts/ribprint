@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from .. import tlog
 from . import update_check
 from .session import Busy, Session
 
@@ -94,6 +95,8 @@ class App:
         with self._update_lock:
             if self._update is None:
                 self._update = update_check.check(True)
+                tlog.logger.info("Newer-version check: " + (f"version {self._update.get('version')} is out"
+                                 if self._update.get("newer") else "nothing newer, or no answer"))
             res = dict(self._update)
         if res.get("newer") and prefs.get("skip_version") == res.get("version"):
             res["newer"] = False
@@ -201,8 +204,14 @@ def make_handler(app: App):
                     return self._send(200, body, "application/octet-stream")
                 if u.path == "/api/preview":
                     return self._json({"parts": app.preview_parts or [], **S.preview_info})
+                if u.path == "/api/last_run":
+                    return self._json({"unclean": bool(tlog.last_run_unclean())})
+                if u.path == "/api/report":
+                    text = troubleshooting_report(S)
+                    return self._json({"text": text, "too_long_to_paste": len(text) > tlog.PASTE_LIMIT})
                 return self._json({"error": "unknown"}, 404)
             except Exception as e:
+                tlog.logger.exception(f"Request {u.path} failed")
                 return self._json({"error": f"{type(e).__name__}: {e}"}, 400)
 
         def do_POST(self):
@@ -215,8 +224,14 @@ def make_handler(app: App):
                 data = json.loads(self.rfile.read(n) or b"{}")
             except json.JSONDecodeError:
                 return self._json({"error": "bad request"}, 400)
+            p = u.path
+            if isinstance(data, dict):
+                # paths in a request are blanked from the log before anything can log them
+                for k, kind in (("folder", "scan" if p in ("/api/open", "/api/list_series") else "folder"),
+                                ("series_uid", "scan")):
+                    if isinstance(data.get(k), str) and data[k]:
+                        tlog.private(data[k], kind)
             try:
-                p = u.path
                 if p == "/api/settings":
                     return self._json(save_settings(data if isinstance(data, dict) else {}))
                 if p == "/api/open_release":
@@ -267,9 +282,22 @@ def make_handler(app: App):
                     S.export(data["folder"], data.get("title") or "3D model from CT scan", data.get("scale", 1.0))
                     return self._json({"ok": True})
                 if p == "/api/quit":
+                    tlog.closed_normally()
                     self._json({"ok": True})
                     threading.Timer(0.3, lambda: os._exit(0)).start()
                     return
+                if p == "/api/save_report":
+                    return self._json({"file": tlog.save_report(data["folder"], str(data["text"]))})
+                if p == "/api/forget_last_run":
+                    tlog.forget_last_run()
+                    return self._json({"ok": True})
+                if p == "/api/client_error":
+                    tlog.logger.error("Error in the app page: " + str(data.get("message", ""))[:4000])
+                    return self._json({"ok": True})
+                if p == "/api/client_info":
+                    tlog.logger.info("App page: " + json.dumps({k: str(data.get(k, ""))[:300] for k in
+                                                                ("browser", "screen", "scale", "webgl")}))
+                    return self._json({"ok": True})
                 if p == "/api/save_log":
                     return self._json({"file": S.save_log(data["folder"])})
                 if p == "/api/anonymize":
@@ -277,13 +305,21 @@ def make_handler(app: App):
                     return self._json({"ok": True})
                 return self._json({"error": "unknown"}, 404)
             except Busy as e:
+                tlog.logger.info(f"Request {p} refused while busy: {e}")
                 return self._json({"error": str(e), "busy": True}, 409)
             except KeyError as e:
+                tlog.logger.warning(f"Request {p} missing {e}")
                 return self._json({"error": f"missing {e}"}, 400)
             except Exception as e:
+                tlog.logger.exception(f"Request {p} failed")
                 return self._json({"error": f"{type(e).__name__}: {e}"}, 400)
 
     return Handler
+
+
+def troubleshooting_report(S) -> str:
+    """The report the app shows before it is copied or saved (see tlog.report_text)."""
+    return tlog.report_text(S.log_text(), S.last_report, tlog.last_run_unclean())
 
 
 class LocalServer(ThreadingHTTPServer):
