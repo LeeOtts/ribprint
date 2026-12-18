@@ -1072,6 +1072,188 @@ def test_log_is_capped_and_crashes_are_caught():
         assert r.stdout.split() == ["True", "True"], (r.stdout, r.stderr)
 
 
+def test_fix_pieces_shortest_first():
+    """Each kind of fix is split into its separate pieces, shortest first, so turning a
+    fix down takes its biggest pieces out first, and every voxel is in exactly one piece."""
+    shape = (30, 30, 60)
+    fixes = np.zeros(shape, np.uint8)
+    fixes[5:8, 5:8, 5:25] = seg.FIX_BRIDGED          # a 20 voxel long bridge
+    fixes[20, 20, 40:44] = seg.FIX_BRIDGED           # a 4 voxel one
+    fixes[10, 10, 50] = seg.FIX_BRIDGED              # a single voxel...
+    fixes[11, 11, 51] = seg.FIX_BRIDGED | seg.FIX_WAS_CARTILAGE    # ...touching another at a corner
+    fixes[25, 25, 5:10] = seg.FIX_FILLED
+    fp = seg.fix_pieces(fixes, (1.0, 1.0, 1.0))
+    b = fp["bridged"]
+    assert len(b["length_mm"]) == 3 and list(b["starts"]) == [0, 2, 6, 6 + 180], b["starts"]
+    assert list(b["length_mm"]) == sorted(b["length_mm"]) and abs(b["length_mm"][-1] - 20) < 1e-6
+    assert set(b["idx"][:2].tolist()) == {np.ravel_multi_index((10, 10, 50), shape),
+                                          np.ravel_multi_index((11, 11, 51), shape)}
+    assert sorted(b["idx"].tolist()) == np.flatnonzero((fixes & seg.FIX_KIND) == seg.FIX_BRIDGED).tolist()
+    assert len(fp["filled"]["length_mm"]) == 1 and len(fp["joined"]["length_mm"]) == 0
+    assert seg.fix_piece_at(b, (6, 6, 10), shape) == 2 and seg.fix_piece_at(b, (20, 21, 41), shape) == 1
+    assert seg.fix_piece_at(b, (0, 0, 0), shape) == -1
+
+
+def test_fix_sliders():
+    """One slider per kind of automatic fix. All the way up is the model with the fixes,
+    exactly; all the way down is the model as found, exactly; in between, the biggest
+    pieces go first. The same search, hand edits stay on top, a 3D preview from before
+    is never shown as the model, and the print files and report say what was turned down."""
+    import trimesh
+    from ribprint import scan_io
+    from ribprint.app.session import NO_EDIT, Busy, TURNED_DOWN_NOTE
+    vol = R.build(seed=1, noise_sd=18, shoulders=True)     # has all four kinds of fix
+    s = Session()
+    s.scan = scan_io.Scan(hu=vol, spacing=(R.SZ, R.SY, R.SX), origin=(0, 0, 0))
+    s.edits = np.full(vol.shape, NO_EDIT, np.uint8)
+    s.z_range = (0, vol.shape[0])
+    s.find_tissues({}); wait(s)
+    st = s.info()["fix_sliders"]
+    assert st["auto"] and st["joins_off"] == {"cartilage_joins": [], "bone_joins": []}
+    kinds = st["kinds"]
+    assert all(k["total"] > 0 and k["kept"] == k["total"] for k in kinds.values()), kinds
+    for name, k in kinds.items():
+        assert abs(sum(k["ml"]) - s.extra["fixes_ml"][name]) < 0.05 + 0.01 * s.extra["fixes_ml"][name]
+    fixed = s.labels().copy()
+    s.set_model("found")
+    found = s.labels().copy()
+    s.set_model("fixed")
+    assert (s.labels() == fixed).all() and s.auto is s.auto_fixed
+
+    # all the way down: exactly the model as found
+    v0 = s.model_version
+    s.set_fix_keep({k: 0 for k in kinds})
+    assert (s.labels() == found).all() and s.model_version > v0
+    assert len(s.joins_off()["bone_joins"]) == len(s.extra["bone_joins"])
+    assert len(s.joins_off()["cartilage_joins"]) == len(s.extra["cartilage_joins"])
+    # back up: exactly the model with the fixes, and the history keeps one step for it
+    s.set_fix_keep(None)
+    assert (s.labels() == fixed).all() and s.auto is s.auto_fixed and s.info()["fix_sliders"]["auto"]
+    assert s.history[-1]["action"] == "put the automatic fixes back as set automatically"
+
+    # in between: filled bone turned down step by step takes the longest pieces out first
+    fp = s.fix_pieces()["filled"]
+    total = len(fp["length_mm"])
+    counts = []
+    for n in (total, (3 * total) // 4, total // 2, total // 4, 0):
+        s.set_fix_keep({"filled": n})
+        lab = s.labels()
+        counts.append(int((lab == 1).sum()))
+        gone = fp["idx"][fp["starts"][n]:]
+        kept = fp["idx"][:fp["starts"][n]]
+        assert (lab.reshape(-1)[gone] == 0).all() and (lab.reshape(-1)[kept] == 1).all()
+        other = np.ones(lab.size, bool)
+        other[gone] = False
+        assert (lab.reshape(-1)[other] == fixed.reshape(-1)[other]).all()     # nothing else moves
+        if 0 < n < total:
+            assert fp["length_mm"][n - 1] <= fp["length_mm"][n]
+    assert counts == sorted(counts, reverse=True) and counts[0] > counts[-1], counts
+    # one history step while dragging, not one per move
+    assert [h["action"] for h in s.history[-2:]] == ["put the automatic fixes back as set automatically",
+                                                     "set the automatic fixes"]
+    assert s.history[-1]["filled"] == f"0 of {total} pieces"
+
+    # a 3D preview built before a slider moves is out of date, never shown as the model
+    s.set_fix_keep(None)
+    s.preview(lambda parts: None); wait(s)
+    assert s.preview_current()
+    s.set_fix_keep({"sealed": 1})
+    assert not s.preview_current() and "size_mm" not in s.preview_info
+    # gap marks: bone joins turned down show as gaps, as in the model as found
+    s.preview(lambda parts: None); wait(s)
+    s.set_fix_keep({"bridged": 0})
+    marks = s._gap_marks()
+    assert "bone_gaps" in marks and "bone_joins" not in marks, marks.keys()
+    s.set_fix_keep(None)
+    marks = s._gap_marks()
+    assert "bone_joins" in marks and "bone_gaps" not in marks, marks.keys()
+
+    # allowed while the 3D preview is built (it then shows as out of date), never during other steps
+    s.job.update(busy=True, task="exporting")
+    try:
+        s.set_fix_keep({"filled": 0})
+        raise AssertionError("changed while exporting")
+    except Busy:
+        pass
+    s.job.update(busy=True, task="building the 3D preview")
+    s.set_fix_keep({"filled": 0})
+    s.job.update(busy=False, task="")
+    s.set_fix_keep(None)
+
+    # a kept 3D preview of the model with the fixes isn't brought back after its sliders change
+    s.preview(lambda parts: None); wait(s)
+    assert s.set_model("found", shown=[{"name": "bone"}])["changed"]
+    assert "fixed" in s._kept_previews
+    s.set_fix_keep({"joined": 0})
+    assert (s.labels() == found).all()                 # the model as found doesn't change
+    assert s.set_model("fixed")["parts"] is None       # the kept one no longer shows this model
+    s.set_fix_keep(None)
+
+    # hand edits stay on top
+    z, y, x = (int(v) for v in np.argwhere(fixed == 1)[len(np.argwhere(fixed == 1)) // 2])
+    assert s.paint("z", z, [[x, y]], 2.0, 2) > 0
+    edited = s.edits != NO_EDIT
+    s.set_fix_keep({k: 0 for k in kinds})
+    assert (s.labels()[edited] == 2).all()
+    s.set_fix_keep(None)
+    assert s.undo()
+
+    # print files and report say what was turned down; all the way up says "automatically"
+    with tempfile.TemporaryDirectory() as tmp:
+        s.export(tmp, "auto"); wait(s)
+        a = s.job["result"]["folder"]
+        assert s.job["result"]["turned_down"] == []
+        s.set_fix_keep({"filled": 0, "bridged": 0})
+        s.export(tmp, "down"); wait(s)
+        b = s.job["result"]["folder"]
+        assert s.job["result"]["turned_down"] == ["filled bone insides and pinholes", "bone joined across gaps"]
+        ra, rb = (json.load(open(os.path.join(d, "report.json"))) for d in (a, b))
+        assert "model_note" not in ra and all(v["set"] == "automatically" for v in ra["fix_sliders"].values())
+        assert rb["fix_sliders"]["filled"] == {"pieces_kept": 0, "pieces_found": total, "longest_kept_mm": 0.0,
+                                               "ml_kept": 0.0, "ml_left_out": rb["fix_sliders"]["filled"]["ml_left_out"],
+                                               "set": "by hand"}
+        assert rb["fix_sliders"]["sealed"]["set"] == "automatically"
+        assert "not from an injury" in rb["model_note"] and "turned down by hand" in rb["model_note"]
+        assert len(rb["fix_joins_left_open"]["bone_joins"]) == len(rb["bone_joins"])
+        assert "turned down by hand" in open(os.path.join(b, "viewer.html"), encoding="utf-8").read()
+        assert "turned down by hand" not in open(os.path.join(a, "viewer.html"), encoding="utf-8").read()
+        assert TURNED_DOWN_NOTE.split("(")[0] in rb["model_note"]
+        va = trimesh.load(os.path.join(a, "bone.stl")).volume
+        vb = trimesh.load(os.path.join(b, "bone.stl")).volume
+        assert vb < va, (va, vb)
+    # a new search starts with every fix as set automatically
+    s.find_tissues({}); wait(s)
+    assert s.fix_keep == {} and s.info()["fix_sliders"]["auto"] and s.auto is s.auto_fixed
+
+
+def test_delete_with_a_fix_turned_down_takes_its_hidden_fixes():
+    """A bone deleted while its filled inside is turned down stays deleted when that fix is
+    turned back up: the hidden inside goes with it. Other bones keep theirs."""
+    from ribprint import scan_io
+    from ribprint.app.session import NO_EDIT
+    s = Session()
+    shape = (40, 40, 60)
+    s.scan = scan_io.Scan(hu=np.zeros(shape, np.float32), spacing=(1.0, 1.0, 1.0), origin=(0, 0, 0))
+    lab = np.zeros(shape, np.uint8)
+    lab[10:30, 10:30, 5:20] = 1
+    lab[10:30, 10:30, 35:50] = 1
+    fixes = np.zeros(shape, np.uint8)
+    fixes[13:27, 13:27, 8:17] = seg.FIX_FILLED
+    fixes[13:27, 13:27, 38:47] = seg.FIX_FILLED
+    s.auto_fixed, s.fixes = lab, fixes
+    s.auto = s._model_labels()
+    s.edits = np.full(shape, NO_EDIT, np.uint8)
+    s.z_range, s.settings, s.extra = (0, 40), seg.Settings(), {}
+    s.set_fix_keep({"filled": 0})
+    pc = s.ensure_pieces()
+    r = s.delete_piece(pc.at(10, 10, 5), s.pieces_gen, force=True)
+    assert r["deleted"] == 20 * 20 * 15, r
+    s.set_fix_keep(None)
+    now = s.labels()
+    assert not now[:, :, :25].any() and (now[:, :, 30:] == lab[:, :, 30:]).all()
+    assert s.undo() and (s.labels() == lab).all()
+
+
 def tlog_name():
     from ribprint import tlog
     return tlog.LOG_NAME
@@ -1090,6 +1272,9 @@ if __name__ == "__main__":
     test_old_model_not_served_after_opening_another_scan()
     test_gap_marks_show_but_never_print()
     test_one_search_two_models()
+    test_fix_pieces_shortest_first()
+    test_fix_sliders()
+    test_delete_with_a_fix_turned_down_takes_its_hidden_fixes()
     test_switching_back_shows_the_kept_3d_model()
     test_delete_in_the_model_as_found_takes_its_hidden_fixes()
     test_delete_never_takes_found_tissue_through_paint()

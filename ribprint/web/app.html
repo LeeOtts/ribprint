@@ -101,6 +101,12 @@
         <label class="ck" title="Bone insides filled, pinholes and rib ends sealed, and short gaps in bone and cartilage joined: best for printing"><input type="radio" name="model" value="fixed" checked> With the automatic fixes (best for printing)</label>
         <label class="ck" title="The same search, with everything the automatic fixes added taken back out. Switching needs no new search, and hand edits stay on top of either model."><input type="radio" name="model" value="found"> As found, before the fixes</label>
         <p class="hint" id="fixHint"></p>
+        <div id="fixSliders" hidden>
+          <p class="hint">How much of each fix to use. Each starts where it was set automatically (all of it).
+            Sliding left takes its biggest pieces out first. The slices change at once, and the 3D model rebuilds by itself.</p>
+          <div id="fixRows"></div>
+          <button id="btnFixAuto" class="wide" hidden>Put all fixes back as set automatically</button>
+        </div>
       </div>
       <button id="btnPreview" class="wide" disabled>Update 3D preview</button>
       <p class="hint" id="previewHint"></p>

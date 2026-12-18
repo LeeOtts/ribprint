@@ -167,6 +167,21 @@ Deleting a bone in the model as found also deletes what the fixes had added to i
 come from the scan itself (faint bone or cartilage, noise), not from an injury, so
 compare it with the slices before reading anything into it.
 
+### Turn each fix up or down
+
+In the model with the fixes, step 4 has one slider for each kind of fix: filled bone
+insides and pinholes, sealed rib ends, bone joined across gaps, and cartilage joined
+across gaps. Each starts where the search set it (all of its pieces). Sliding one left
+takes that fix's biggest pieces out first, so the small pinholes stay filled longest;
+the label says how many pieces are kept, how much they add and the longest one kept.
+All the way left is that fix turned off. The slices change as you slide, and the 3D
+model rebuilds by itself shortly after you stop; until then it is shown as out of date.
+**Put all fixes back as set automatically** undoes all of it. Nothing is searched again,
+and hand edits stay on top. A join turned off shows as an open gap in 3D and in Spots to
+check. `report.json` lists each slider (`fix_sliders`) and which joins were left open,
+and the app, the viewer and the report say plainly when a fix was turned down, since
+gaps and hollow spots it would have closed can come from the scan, not from an injury.
+
 ## Use the desktop app
 
 Double-click the app you downloaded (see [Download](#download-nothing-else-to-install)

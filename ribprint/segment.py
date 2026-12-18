@@ -146,6 +146,95 @@ def fixes_ml(fixes: np.ndarray, spacing) -> dict:
     vox_ml = float(np.prod(spacing)) / 1000.0
     return {name: round(float(counts[code]) * vox_ml, 2) for code, name in FIX_NAMES.items()}
 
+
+def fix_pieces(fixes: np.ndarray, spacing) -> dict:
+    """Each automatic fix split into its separate pieces (one filled bone inside, one
+    bridge, one sealed rib end...), so each kind of fix can be turned down a piece at a
+    time, the smallest kept longest. For each kind, by name:
+      idx: flat voxel indices, piece by piece, shortest piece first
+      starts: where each piece starts in idx (one more entry than there are pieces), so
+              keeping the first n pieces adds idx[:starts[n]]
+      length_mm: each piece's length along its longest direction, in that order
+      ml: each piece's size
+      vox, rank: every voxel of the kind in index order, and the place in that order of
+              the piece holding it (for finding the piece at a voxel)
+    Pieces touch along faces, edges or corners. Works on the marked voxels only, so
+    a big scan needs no extra full-size copies."""
+    from scipy import sparse
+    from scipy.sparse.csgraph import connected_components
+    shape = fixes.shape
+    sp = np.asarray(spacing, float)
+    vox_ml = float(np.prod(sp)) / 1000.0
+    flat = fixes.reshape(-1)
+    nz = np.flatnonzero(flat)
+    kinds = flat[nz] & FIX_KIND
+    offsets = [(dz, dy, dx) for dz in (-1, 0, 1) for dy in (-1, 0, 1) for dx in (-1, 0, 1)
+               if (dz, dy, dx) > (0, 0, 0)]                 # half of the 26 neighbours: each pair once
+    out = {}
+    for code, name in FIX_NAMES.items():
+        idx = nz[kinds == code]                           # sorted, as flatnonzero gives them
+        n = idx.size
+        if n == 0:
+            out[name] = {"idx": idx, "starts": np.zeros(1, np.int64), "length_mm": np.zeros(0),
+                         "ml": np.zeros(0), "vox": idx, "rank": np.zeros(0, np.int64)}
+            continue
+        zyx = np.stack(np.unravel_index(idx, shape), 1)
+        rows, cols = [], []
+        for off in offsets:
+            nb = zyx + off
+            ok = np.all((nb >= 0) & (nb < shape), axis=1)
+            j = np.ravel_multi_index(nb[ok].T, shape)
+            pos = np.searchsorted(idx, j)
+            pos[pos == n] = 0
+            hit = idx[pos] == j
+            rows.append(np.flatnonzero(ok)[hit])
+            cols.append(pos[hit])
+        rows, cols = np.concatenate(rows), np.concatenate(cols)
+        graph = sparse.coo_matrix((np.ones(rows.size, np.int8), (rows, cols)), shape=(n, n))
+        m, comp = connected_components(graph, directed=False)
+        order = np.argsort(comp, kind="stable")
+        counts = np.bincount(comp, minlength=m)
+        bounds = np.concatenate([[0], np.cumsum(counts)])
+        mm = zyx[order] * sp
+        length = np.empty(m)
+        for c in range(m):
+            p = mm[bounds[c]:bounds[c + 1]]
+            if len(p) < 3:
+                length[c] = float(np.ptp(p, axis=0).max()) + float(sp.min())
+                continue
+            q = p - p.mean(0)
+            axis = np.linalg.svd(q, full_matrices=False)[2][0]     # the piece's longest direction
+            t = q @ axis
+            length[c] = float(t.max() - t.min()) + float(sp.min())
+        rank_of = np.empty(m, np.int64)
+        by_size = np.lexsort((counts, length))           # shortest first, then smallest
+        rank_of[by_size] = np.arange(m)
+        piece_order = np.argsort(rank_of[comp], kind="stable")
+        sizes = counts[by_size]
+        out[name] = {"idx": idx[piece_order], "starts": np.concatenate([[0], np.cumsum(sizes)]).astype(np.int64),
+                     "length_mm": length[by_size], "ml": sizes * vox_ml,
+                     "vox": idx, "rank": rank_of[comp]}
+    return out
+
+
+def fix_piece_at(pieces: dict, voxel, shape) -> int:
+    """The place (shortest first) of the piece of one kind of fix (an entry of
+    fix_pieces) at or right next to a voxel (z, y, x), or -1 if none is there."""
+    vox, rank = pieces["vox"], pieces["rank"]
+    if vox.size == 0:
+        return -1
+    c = np.asarray(voxel, int)
+    near = [c] + [c + (dz, dy, dx) for dz in (-1, 0, 1) for dy in (-1, 0, 1) for dx in (-1, 0, 1)
+                  if (dz, dy, dx) != (0, 0, 0)]
+    for p in near:
+        if np.any(p < 0) or np.any(p >= shape):
+            continue
+        j = int(np.ravel_multi_index(tuple(p), shape))
+        k = int(np.searchsorted(vox, j))
+        if k < vox.size and vox[k] == j:
+            return int(rank[k])
+    return -1
+
 FAINT_RING_MM = (5.0, 10.0)   # where to measure the tissue around clear cartilage
 GRID_MM = 1.6                 # coarse copy used to judge where bones sit (quicker than full size)
 SHOULDER_NEAR_MM = 6.0        # bone this close to the lungs is the inside of a rib: keep

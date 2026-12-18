@@ -28,7 +28,7 @@ const MARK_NAMES = ["joins", "gaps", "bone_joins", "bone_gaps"];   // balls in t
 const AS_FOUND_WHY = "hollow bones, open rib ends and gaps here can come from the scan itself " +
   "(faint bone or cartilage, noise), not from an injury. Your hand edits stay on top of either model.";
 const st = { info: null, pos: { x: 0, y: 0, z: 0 }, tool: "look", label: 2, hasLabels: false, z_range: [0, 0],
-  busy: false, stale3d: false, summary: "", page: "scan", goView: false };
+  busy: false, task: "", stale3d: false, summary: "", page: "scan", goView: false, fixRebuild: false };
 let viewer3d = null, had3d = false;
 let pieces3d = { gen: -1, names: [], ml: [] };   // the separate bones of the 3D preview, by number
 let printSize = null;   // life-size X, Y, Z of the print in mm: { mm, preview }, only while it matches the model
@@ -46,6 +46,13 @@ function fixWords() {
   return `The automatic fixes added ${fmtMl(total)}: ${parts.map(([v, w]) => fmtMl(v) + " " + w).join(", ")}. ` +
     "Tick “show automatic fixes” under the slices to see where.";
 }
+const TURNED_DOWN_WHY = "Gaps and hollow spots those fixes would have closed can come from the scan itself " +
+  "(faint bone or cartilage, noise), not from an injury.";
+const fixInfo = () => (st.hasLabels && st.info && st.info.fix_sliders) || null;
+const turnedDown = () => {
+  const f = fixInfo();
+  return !f || asFound() ? [] : Object.values(f.kinds).filter(k => k.kept < k.total).map(k => k.words);
+};
 const asFound = () => !!(st.hasLabels && st.info && st.info.model === "found");
 // the model has changed: the 3D preview and the print size shown no longer match it
 function markStale() { st.stale3d = true; printSize = null; }
@@ -57,8 +64,16 @@ function enable() {
   const open = !!(st.info && st.info.open), lab = st.hasLabels, idle = !st.busy;
   $("#modelPick").hidden = !lab;
   for (const r of $$("input[name=model]")) r.disabled = !idle;
-  $("#fixHint").textContent = !lab ? "" : asFound() ? "As found: " + AS_FOUND_WHY : fixWords();
-  $("#fixHint").classList.toggle("warnline", asFound());
+  const down = turnedDown();
+  $("#fixHint").textContent = !lab ? "" : asFound() ? "As found: " + AS_FOUND_WHY
+    : down.length ? "Turned down by hand: " + down.join(", ") + ". " + TURNED_DOWN_WHY : fixWords();
+  $("#fixHint").classList.toggle("warnline", asFound() || down.length > 0);
+  // the fix sliders: only for the model with the fixes, and usable while the 3D model rebuilds
+  const fx = fixInfo(), fixBusy = st.busy && st.task !== "building the 3D preview";
+  $("#fixSliders").hidden = !lab || asFound() || !fx || !Object.values(fx.kinds).some(k => k.total);
+  for (const r of $$("#fixRows input")) r.disabled = fixBusy;
+  $("#btnFixAuto").hidden = !fx || fx.auto;
+  $("#btnFixAuto").disabled = fixBusy;
   $("#btnExport").textContent = asFound() ? "Export print files (as found)…" : "Export print files…";
   $("#c_fixes").disabled = !lab;
   $("#fixKey").hidden = !(lab && $("#c_fixes").checked);
@@ -196,14 +211,16 @@ function usualText(s, usual) {
   if (hi <= 60) return " (usually under a minute).";
   return ` (usually ${a < b ? `about ${a} to ${b}` : `about ${b}`} minutes for a scan this size, longer on older or busy computers).`;
 }
-function setBusy(b) { st.busy = b; document.body.classList.toggle("busy", b); enable(); }
+function setBusy(b) { st.busy = b; if (!b) st.task = ""; document.body.classList.toggle("busy", b); enable(); }
 function showWork(s) {   // the "working on it" box over the views
+  st.task = s.task;
   const [title, usual] = TASKS[s.task] || [s.task, ""];
   const [done, text] = s.progress || [null, ""];
   const w = $("#work"); w.hidden = false; w.classList.remove("err");
   // while finding tissues the box moves to a corner so the slices can be watched
   const live = s.task === "finding tissues";
-  w.classList.toggle("live", live);
+  // a 3D rebuild after moving a fix slider stays in the corner too, so the sliders can still be moved
+  w.classList.toggle("live", live || (s.task === "building the 3D preview" && st.fixRebuild));
   if (live) { startSweep(); if (s.live) sweepFound(s.live); } else stopSweep();
   $("#workLive").textContent = live ? "The colours on the slices are only what's been found so far, not the finished result. Click or scroll a view to look around." : "";
   $("#workTitle").textContent = title + "…";
@@ -269,6 +286,12 @@ async function waitForJob() {
   } finally { polling = false; stopSweep(); }
   if (!chain.length && !(s && !s.error && !s.stopped && s.task === "building the 3D preview")) st.goView = false;
   if (chain.length) { const [path, body] = chain.shift(); return start(path, body); }
+  st.fixRebuild = false;
+  if (rebuild3d) {
+    // a fix slider moved while this ran: build the 3D model again so it matches (not after a failure or Stop)
+    rebuild3d = false;
+    if (s && !s.error && !s.stopped && had3d) { st.fixRebuild = true; return start("preview", {}); }
+  }
   if (!$("#work").classList.contains("err")) $("#work").hidden = true;
   setBusy(false);
 }
@@ -311,7 +334,9 @@ async function afterJob(s) {
     // shown as out of date, never as the model
     if (r.parts && r.parts.length) { await show3d(r, had3d); st.stale3d = !r.current; } else markStale();
     if (st.goView) { st.goView = false; setPage("view"); }
-    setLog((st.summary ? st.summary + " " : "") + (r.current
+    setLog((st.summary ? st.summary + " " : "") + (!r.current && rebuild3d
+      ? "Updating the 3D model to match the fix sliders…"
+      : r.current
       ? "The 3D model is ready. Check it and the slices, touch up anything that's off, then export the print files."
       : "The model changed while the 3D preview was being built, so it doesn't show your latest changes. Press “Update 3D preview” again."));
     st.summary = "";
@@ -322,6 +347,8 @@ async function afterJob(s) {
     if (res.size_mm) printSize = { mm: res.size_mm.map(v => v / res.scale), preview: false };
     if (res.print_warnings && res.print_warnings.length) showNotice(res.print_warnings);
     setLog((s.result && s.result.model === "found" ? "Saved the model as found, before the automatic fixes. " : "") +
+           (s.result && s.result.turned_down && s.result.turned_down.length
+             ? "Saved with some automatic fixes turned down (" + s.result.turned_down.join(", ") + "). " : "") +
            "Saved print_model.3mf (bone, cartilage and calcium as separate coloured parts for your slicer), " +
            "the STL files and viewer.html in a new folder of their own: " + (s.result ? s.result.folder : "inside the chosen folder") + ".");
   }
@@ -386,6 +413,7 @@ async function loadInfo(resetPos) {
   st.z_range = st.info.z_range;
   showRange();
   setModelPick();
+  buildFixRows();
   prepareReview();
   $("#scanInfo").textContent = `${st.info.modality} · ${nz} slices · ${(nx * sp[2]).toFixed(0)}×${(ny * sp[1]).toFixed(0)}×${(nz * sp[0]).toFixed(0)} mm` +
     (st.info.phi_fields ? " · patient details hidden" : "");
@@ -396,14 +424,17 @@ async function loadInfo(resetPos) {
 function prepareReview() {
   const x = (st.info && st.info.extra) || {}, [lo, hi] = st.z_range;
   const open = asFound() ? " (open in the model as found)" : "";
+  const f = fixInfo(), off = (!asFound() && f && f.joins_off) || {};
   reviewSpots = [];
   for (const [key, label] of [["cartilage_joins", "Cartilage joined across a gap" + open],
                               ["cartilage_gaps_open", "Cartilage gap left open"],
                               ["bone_joins", "Bone joined across a gap" + open]]) {
-    for (const g of x[key] || []) {
+    const leftOpen = new Set(off[key] || []);
+    (x[key] || []).forEach((g, j) => {
       const [z, y, xx] = g.from_voxel.map((v, i) => Math.round((v + g.to_voxel[i]) / 2));
-      if (z >= lo && z < hi) reviewSpots.push({ label, pos: { z, y, x: xx } });
-    }
+      const why = leftOpen.has(j) ? " (left open with its slider)" : "";
+      if (z >= lo && z < hi) reviewSpots.push({ label: label + why, pos: { z, y, x: xx } });
+    });
   }
   for (const piece of x.loose_cartilage || []) {
     const [z, y, xx] = piece.center_voxel;
@@ -813,6 +844,71 @@ for (const radio of $$("input[name=model]")) radio.onchange = async () => {
     if (had3d) start("preview", {});
   } catch (err) { setModelPick(); setLog(err.message, true); }
 };
+// ---------- one slider per kind of automatic fix ----------
+// Each starts at all of its pieces (as set automatically). Sliding left takes the biggest pieces
+// out first. The same search: the slices change at once, and the 3D model is rebuilt by itself
+// (shown as out of date until then, never as the model).
+const FIX_ROWS = [["filled", "Filled bone insides and pinholes", 11], ["sealed", "Sealed rib ends", 14],
+  ["bridged", "Bone joined across gaps", 12], ["joined", "Cartilage joined across gaps", 13]];
+let fixSend = null, fixInFlight = false, rebuild3d = false, rebuildTimer = 0;
+function fixText(k, n) {
+  const ml = k.ml.slice(0, n).reduce((a, v) => a + v, 0);
+  if (n >= k.total) return `All ${k.total} piece(s), ${fmtMl(ml)} · as set automatically`;
+  if (n === 0) return `Off · none of its ${k.total} piece(s)`;
+  return `${n} of ${k.total} piece(s), ${fmtMl(ml)} · up to ${k.length_mm[n - 1]} mm long`;
+}
+function buildFixRows() {
+  const f = fixInfo(), box = $("#fixRows");
+  box.textContent = "";
+  if (!f) return;
+  for (const [name, title, col] of FIX_ROWS) {
+    const k = f.kinds[name];
+    if (!k || !k.total) continue;
+    const lab = document.createElement("label"); lab.className = "sl";
+    const sw = document.createElement("i"); sw.style.background = `rgb(${COLORS[col].join(",")})`;
+    const v = document.createElement("span"); v.className = "fixv";
+    const r = document.createElement("input");
+    Object.assign(r, { type: "range", min: 0, max: k.total, step: 1, value: k.kept });
+    r.dataset.kind = name;
+    r.title = "Slide left to leave out this fix's biggest pieces first. Hand edits stay on top.";
+    const show = () => { v.textContent = fixText(k, +r.value); lab.classList.toggle("down", +r.value < k.total); };
+    r.addEventListener("input", () => { show(); queueFix(); });
+    show();
+    lab.append(sw, document.createTextNode(title), v, r);
+    box.append(lab);
+  }
+}
+function queueFix() {
+  const keep = {};
+  for (const r of $$("#fixRows input")) keep[r.dataset.kind] = +r.value;
+  fixSend = keep;
+  if (!fixInFlight) sendFix();
+}
+async function sendFix(reset = false) {
+  fixInFlight = true;
+  try {
+    if (reset) fixSend = {};
+    while (fixSend) {          // only the latest setting is sent while a slider is dragged
+      const keep = fixSend; fixSend = null;
+      const r = await api("fix_keep", { keep });
+      st.info.fix_sliders = r.fix_sliders;
+      if (reset) { buildFixRows(); reset = false; }
+      markStale(); prepareReview(); enable(); refreshAll(); plan3d();
+    }
+  } catch (e) {
+    fixSend = null; setLog(e.message, true);
+    buildFixRows();            // back to what the model really uses
+  } finally { fixInFlight = false; enable(); }
+}
+function plan3d() {
+  if (!had3d) return;          // no 3D model yet: "Update 3D preview" builds the first one
+  clearTimeout(rebuildTimer);
+  rebuildTimer = setTimeout(() => {
+    if (st.busy) { rebuild3d = true; return; }     // rebuilt again once this step is done
+    st.fixRebuild = true; start("preview", {});
+  }, 500);
+}
+$("#btnFixAuto").onclick = () => { if (!fixInFlight) sendFix(true); };
 $("#window").onchange = refreshAll;
 const findSettings = () => ({ settings: {
   bone_hu: +$("#s_bone").value, cart_lo_hu: +$("#s_cart").value,

@@ -158,3 +158,9 @@ body.page-view .vbtn button, body.page-view .vbtn select { font-size:12.5px; pad
   background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:8px 10px; box-shadow:0 4px 14px rgba(0,0,0,.18); font-size:13px; }
 #updateNote[hidden] { display:none; }
 #updateNote #updateText { flex:1 1 220px; }
+/* one slider per kind of automatic fix */
+#fixSliders { margin:4px 0 6px; }
+#fixRows .sl { margin:6px 0 2px; }
+#fixRows .sl i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; vertical-align:middle; }
+#fixRows .fixv { display:block; font-weight:normal; font-size:11.5px; color:var(--label); }
+#fixRows .sl.down .fixv { color:var(--note-ink); }

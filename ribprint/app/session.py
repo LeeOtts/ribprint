@@ -7,7 +7,9 @@ step with new settings keeps everything painted by hand.
 
 One search gives two models: with the automatic fixes (filled bone, sealed rib
 ends, bone and cartilage joined across gaps), or as found, with what those fixes
-added taken back out (see set_model). Hand edits go on top of either.
+added taken back out (see set_model). Hand edits go on top of either. In the model
+with the fixes, each kind of fix can be turned down a piece at a time, biggest first
+(see set_fix_keep), with the same search.
 """
 from __future__ import annotations
 
@@ -33,6 +35,11 @@ NO_EDIT = 255
 THREEMF_NAME = "print_model.3mf"   # one file, bone / cartilage / calcium as separate coloured parts
 # the two models one search gives (see set_model)
 MODELS = {"fixed": "with the automatic fixes", "found": "as found, before the automatic fixes"}
+# the kinds of automatic fix that can each be turned down (see set_fix_keep), as named in seg.FIX_NAMES
+FIX_WORDS = {"filled": "filled bone insides and pinholes", "bridged": "bone joined across gaps",
+             "joined": "cartilage joined across gaps", "sealed": "sealed rib ends"}
+TURNED_DOWN_NOTE = ("Some automatic fixes were turned down by hand ({}). Hollow bones, open rib ends and gaps they "
+                    "would have closed can come from the scan itself (faint bone or cartilage, noise), not from an injury.")
 AS_FOUND_NOTE = ("This model is as found, before the automatic fixes. Hollow bones, open rib ends and gaps in it "
                  "can come from the scan itself (faint bone or cartilage, noise), not from an injury.")
 # what the slice views draw for a voxel an automatic fix added, when asked to show them:
@@ -71,6 +78,9 @@ class Session:
         self.auto_fixed = None    # ...the same with the automatic fixes, whichever model is chosen
         self.fixes = None         # uint8 seg.FIX_* codes: where each automatic fix added tissue, 0 elsewhere
         self.model = "fixed"      # which model is shown, previewed and exported: a key of MODELS
+        self.fix_keep = {}        # kind of fix -> how many of its pieces the model with the fixes keeps
+                                  #    (smallest first); a kind not listed keeps them all (see set_fix_keep)
+        self._fix_pieces = None   # seg.fix_pieces of self.fixes, worked out when first needed
         self.edits = None         # uint8 hand edits, NO_EDIT where untouched
         self.undo_stack = []
         self.settings = seg.Settings()
@@ -257,6 +267,7 @@ class Session:
                     self.source_file = folder if scan_io.is_volume_file(folder) else ""
                 self.auto = self.auto_fixed = self.fixes = None
                 self.model = "fixed"      # each scan starts with the model best for printing
+                self.fix_keep, self._fix_pieces = {}, None
                 self._screen = None
                 self.preview_info = {}
                 self._kept_previews = {}
@@ -285,6 +296,7 @@ class Session:
                 "shape": list(s.hu.shape), "spacing": list(s.spacing), "modality": s.modality,
                 "description": s.description, "phi_fields": len(s.phi_found),
                 "z_range": list(self.z_range), "settings": asdict(self.settings), "model": self.model,
+                "fix_sliders": self.fix_state() if self.auto_fixed is not None else None,
                 "edits": int((self.edits != NO_EDIT).sum()) if self.edits is not None else 0,
                 "extra": self.extra}
 
@@ -326,8 +338,10 @@ class Session:
         lab[m["discs"]] = 3
         lab[m["calcium"]] = 4
         fixes = m["fixes"]
+        pieces = seg.fix_pieces(fixes, scan.spacing)     # for the fix sliders
         with self.lock:
             self.auto_fixed, self.fixes, self.settings = lab, fixes, st
+            self.fix_keep, self._fix_pieces = {}, pieces   # a new search starts with every fix, set automatically
             self.auto = self._model_labels()
             self.live = None    # the finished result takes over from the preview in one step
             self._pieces_changed()
@@ -375,15 +389,172 @@ class Session:
         return np.where(self.edits != NO_EDIT, self.edits, self.auto)
 
     def _model_labels(self):
-        """The automatic labels of the chosen model: with the automatic fixes, or as
-        found, with every voxel a fix added taken back out (and cartilage a bone
-        bridge was drawn through given back). Never changes auto_fixed."""
-        if self.model != "found" or self.fixes is None:
+        """The automatic labels of the chosen model: with the automatic fixes (less any
+        pieces turned down with set_fix_keep), or as found, with every voxel a fix added
+        taken back out. Cartilage a bone bridge was drawn through is given back where
+        the bridge is taken out. Never changes auto_fixed, and always a new array (or
+        auto_fixed itself), never one changed in place, so a reader never sees half a change."""
+        if self.fixes is None:
+            return self.auto_fixed
+        if self.model == "found":
+            lab = self.auto_fixed.copy()
+            lab[(self.fixes & seg.FIX_KIND) != 0] = 0
+            lab[(self.fixes & seg.FIX_WAS_CARTILAGE) != 0] = 2
+            return lab
+        off = self._fixes_off()
+        if off.size == 0:
             return self.auto_fixed
         lab = self.auto_fixed.copy()
-        lab[(self.fixes & seg.FIX_KIND) != 0] = 0
-        lab[(self.fixes & seg.FIX_WAS_CARTILAGE) != 0] = 2
+        flat = lab.reshape(-1)
+        flat[off] = 0
+        flat[off[(self.fixes.reshape(-1)[off] & seg.FIX_WAS_CARTILAGE) != 0]] = 2
         return lab
+
+    def fix_pieces(self):
+        """Each kind of automatic fix split into its pieces (see seg.fix_pieces), worked
+        out once per search."""
+        if self._fix_pieces is None and self.fixes is not None:
+            self._fix_pieces = seg.fix_pieces(self.fixes, self.scan.spacing)
+        return self._fix_pieces
+
+    def _fixes_off(self):
+        """Flat indices of the voxels the automatic fixes added that the chosen model
+        leaves out: all of them in the model as found, the pieces turned down in the
+        model with the fixes."""
+        if self.fixes is None:
+            return np.zeros(0, np.int64)
+        if self.model == "found":
+            return np.flatnonzero(self.fixes & seg.FIX_KIND)
+        if not self.fix_keep:
+            return np.zeros(0, np.int64)
+        fp = self.fix_pieces()
+        off = [fp[k]["idx"][fp[k]["starts"][n]:] for k, n in self.fix_keep.items() if k in fp]
+        return np.sort(np.concatenate(off)) if off else np.zeros(0, np.int64)
+
+    def _hidden_fixes(self, box):
+        """In a box of the scan (a tuple of slices): the voxels a fix added that the
+        chosen model leaves out and that weren't edited by hand. They are hidden, not
+        gone: switching models or turning a fix back up brings them back."""
+        if self.fixes is None:
+            return None
+        if self.model == "found":
+            hidden = (self.fixes[box] & seg.FIX_KIND) != 0
+        else:
+            off = self._fixes_off()
+            if off.size == 0:
+                return None
+            shape = self.scan.hu.shape
+            zyx = np.unravel_index(off, shape)
+            inside = np.ones(off.size, bool)
+            for c, b in zip(zyx, box):
+                inside &= (c >= b.start) & (c < b.stop)
+            hidden = np.zeros(tuple(b.stop - b.start for b in box), bool)
+            hidden[tuple(c[inside] - b.start for c, b in zip(zyx, box))] = True
+        hidden &= self.edits[box] == NO_EDIT
+        return hidden if hidden.any() else None
+
+    def fix_state(self):
+        """For the fix sliders: per kind of fix, how many pieces it made, how many the
+        model with the fixes keeps (smallest first), and each piece's length and size,
+        shortest first. joins_off: which of the joins listed in extra (cartilage_joins,
+        bone_joins) that model leaves open."""
+        fp = self.fix_pieces()
+        if fp is None:
+            return None
+        kinds = {}
+        for name, words in FIX_WORDS.items():
+            d = fp[name]
+            n = len(d["length_mm"])
+            kinds[name] = {"words": words, "total": n, "kept": int(self.fix_keep.get(name, n)),
+                           "length_mm": [round(float(v), 1) for v in d["length_mm"]],
+                           "ml": [round(float(v), 3) for v in d["ml"]]}
+        return {"kinds": kinds, "auto": not self.fix_keep, "joins_off": self.joins_off()}
+
+    def joins_off(self):
+        """Which joins (as listed in extra) the model with the fixes leaves open because
+        their piece was turned down: {"cartilage_joins": [i, ...], "bone_joins": [...]}."""
+        out = {"cartilage_joins": [], "bone_joins": []}
+        fp = self.fix_pieces()
+        if fp is None or not self.fix_keep:
+            return out
+        shape = self.scan.hu.shape
+        for key, kind in (("cartilage_joins", "joined"), ("bone_joins", "bridged")):
+            if kind not in self.fix_keep:
+                continue
+            kept = self.fix_keep[kind]
+            for i, g in enumerate(self.extra.get(key) or []):
+                mid = np.round((np.asarray(g["from_voxel"], float) + np.asarray(g["to_voxel"], float)) / 2)
+                r = seg.fix_piece_at(fp[kind], mid, shape)
+                if r < 0 or r >= kept:
+                    # no piece there: what the join added was taken by a later step, so it
+                    # counts as open once this kind is turned down at all
+                    out[key].append(i)
+        return out
+
+    def set_fix_keep(self, keep):
+        """Turn each kind of automatic fix down or back up: keep = {kind: how many of its
+        pieces to keep, smallest first}, for kinds named in seg.FIX_NAMES; a kind left out
+        is unchanged, and None (or {}) puts every kind back to all of its pieces, as set
+        automatically. Only the model with the fixes uses this; hand edits stay on top.
+        The same search: nothing is looked for again. Allowed while a 3D preview is being
+        built (that preview is then shown as out of date), never during other steps."""
+        with self.lock:
+            if self.job["busy"] and self.job["task"] != "building the 3D preview":
+                raise Busy("Wait for the current step to finish")
+            if self.auto_fixed is None or self.fixes is None:
+                raise ValueError("Find bone and cartilage first")
+            fp = self.fix_pieces()
+            new = {} if not keep else dict(self.fix_keep)
+            for name, n in (keep or {}).items():
+                if name not in FIX_WORDS:
+                    raise ValueError("Unknown kind of fix: " + str(name))
+                total = len(fp[name]["length_mm"])
+                n = max(0, min(total, int(n)))
+                if n == total:
+                    new.pop(name, None)
+                else:
+                    new[name] = n
+            if new == self.fix_keep:
+                return self.fix_state()
+            self.fix_keep = new
+            if self.model != "found":
+                self.auto = self._model_labels()
+                self._pieces_changed()
+            else:
+                # the model as found doesn't change, but a 3D preview kept of the model with
+                # the fixes no longer shows it
+                self._kept_previews.pop("fixed", None)
+            # the whole setting each time, so the one history step kept while dragging says it all
+            info = {name: f"{n} of {len(fp[name]['length_mm'])} pieces" for name, n in new.items()}
+            action = "set the automatic fixes" if new else "put the automatic fixes back as set automatically"
+            if self.history and self.history[-1]["action"] == action and new:
+                self.history.pop()          # a slider dragged: one step in the history, not one per move
+            self.note(action, **(info if new else {}))
+            return self.fix_state()
+
+    def fix_summary(self):
+        """For report.json: how much of each kind of fix the model with the fixes keeps."""
+        fp = self.fix_pieces()
+        if fp is None:
+            return {}
+        out = {}
+        for name in FIX_WORDS:
+            d = fp[name]
+            total = len(d["length_mm"])
+            n = int(self.fix_keep.get(name, total))
+            out[name] = {"pieces_kept": n, "pieces_found": total,
+                         "longest_kept_mm": round(float(d["length_mm"][n - 1]), 1) if n else 0.0,
+                         "ml_kept": round(float(d["ml"][:n].sum()), 2),
+                         "ml_left_out": round(float(d["ml"][n:].sum()), 2),
+                         "set": "automatically" if name not in self.fix_keep else "by hand"}
+        return out
+
+    def turned_down(self):
+        """The kinds of fix turned down in the model with the fixes, in plain words
+        (empty in the model as found, which has none of them)."""
+        if self.model == "found":
+            return []
+        return [FIX_WORDS[k] for k in FIX_WORDS if k in self.fix_keep]
 
     def set_model(self, model, shown=None):
         """Show, preview and export the model with the automatic fixes ("fixed") or as
@@ -564,18 +735,19 @@ class Session:
                                  via=f"a click on the {VIEW_NAMES.get(axis, axis)} slice {int(i)}")
 
     def _with_hidden_fixes(self, idx):
-        """In the model as found, what the automatic fixes add to a deleted piece (its
-        filled inside, a sealed end, a join from it) is hidden, not gone: delete it
-        with the piece, or switching to the model with the fixes brings it back as
-        loose bits. Those are the fix voxels, not edited by hand, touching the piece."""
-        if self.model != "found" or self.fixes is None or idx.size == 0:
+        """In the model as found, or with fixes turned down, what the automatic fixes add
+        to a deleted piece (its filled inside, a sealed end, a join from it) is hidden, not
+        gone: delete it with the piece, or switching models or turning the fix back up
+        brings it back as loose bits. Those are the hidden fix voxels, not edited by hand,
+        touching the piece."""
+        if self.fixes is None or idx.size == 0 or (self.model != "found" and not self.fix_keep):
             return idx
         shape = self.scan.hu.shape
         zyx = np.unravel_index(idx, shape)
         pad = 12                       # joins and sealed ends reach a few mm past the piece
         box = tuple(slice(max(0, int(c.min()) - pad), min(n, int(c.max()) + pad + 1)) for c, n in zip(zyx, shape))
-        hidden = ((self.fixes[box] & seg.FIX_KIND) != 0) & (self.edits[box] == NO_EDIT)
-        if not hidden.any():
+        hidden = self._hidden_fixes(box)
+        if hidden is None:
             return idx
         piece = np.zeros(hidden.shape, bool)
         piece[tuple(c - b.start for c, b in zip(zyx, box))] = True
@@ -744,14 +916,17 @@ class Session:
         off, shift = self._screen
         lo, hi = self.z_range
         fixed = self.model != "found"
+        off_joins = self.joins_off() if fixed else {}
         found = {}
-        for name, key in (("joins" if fixed else "gaps", "cartilage_joins"), ("gaps", "cartilage_gaps_open"),
-                          ("bone_joins" if fixed else "bone_gaps", "bone_joins")):
-            balls = found.setdefault(name, [])
-            for g in self.extra.get(key) or []:
+        for joined, opened, key in (("joins", "gaps", "cartilage_joins"), ("gaps", "gaps", "cartilage_gaps_open"),
+                                    ("bone_joins", "bone_gaps", "bone_joins")):
+            left_open = set(off_joins.get(key, []))
+            for i, g in enumerate(self.extra.get(key) or []):
                 mid = (np.asarray(g["from_voxel"], float) + np.asarray(g["to_voxel"], float)) / 2
                 if not lo <= mid[0] < hi:
                     continue
+                # a join turned down with its slider is an open gap in this model, as in the model as found
+                balls = found.setdefault(joined if fixed and i not in left_open else opened, [])
                 mm = ((mid - off) * np.asarray(self.scan.spacing))[::-1] + shift
                 ball = trimesh.creation.icosphere(subdivisions=2, radius=radius_mm)
                 ball.apply_translation(mm)
@@ -839,11 +1014,12 @@ class Session:
             want = [int(v) for v in labels if int(v) in NAMES and int(v) != 0]
             lo, hi = self.z_range
             sub = np.isin(lab[lo:hi], want)
-            if self.model == "found" and self.fixes is not None:
+            hidden = self._hidden_fixes((slice(lo, hi), slice(0, lab.shape[1]), slice(0, lab.shape[2])))
+            if hidden is not None:
                 # what the fixes add there is hidden in this model, not gone: take it too, or
-                # the model with the fixes would bring it back as loose bits
-                sub |= (np.isin(self.auto_fixed[lo:hi], want) & ((self.fixes[lo:hi] & seg.FIX_KIND) != 0)
-                        & (self.edits[lo:hi] == NO_EDIT))
+                # the model with all the fixes would bring it back as loose bits
+                sub |= np.isin(self.auto_fixed[lo:hi], want) & hidden
+            del hidden
             idx = np.flatnonzero(sub) + lo * lab.shape[1] * lab.shape[2]
             del sub
             if idx.size:
@@ -913,11 +1089,17 @@ class Session:
             except OSError:
                 pass
             self.progress(0.8, "Saving the print files")
+            down = self.turned_down()
             report = {"made_with": "ribprint desktop app", "scale": float(scale),
                       "model": MODELS[self.model],
                       **({"model_note": AS_FOUND_NOTE + " The joins listed in cartilage_joins and bone_joins "
                           "are in the model with the fixes only: in this one they are open gaps."}
                          if self.model == "found" else {}),
+                      **({"model_note": TURNED_DOWN_NOTE.format(", ".join(down)) + " The joins listed in "
+                          "fix_joins_left_open are open gaps in this model."} if down else {}),
+                      # how much of each kind of fix this model keeps (all of them unless turned down by hand)
+                      **({"fix_sliders": self.fix_summary(), "fix_joins_left_open": self.joins_off()}
+                         if self.model != "found" and self.fixes is not None else {}),
                       "slices_kept": list(self.z_range), "settings": asdict(self.settings),
                       "hand_edited_voxels": int((self.edits != NO_EDIT).sum()),
                       **self.extra, "edit_history": list(self.history), "parts": {}}
@@ -935,15 +1117,20 @@ class Session:
             if self.model == "found":
                 note = AS_FOUND_NOTE + " " + note
                 self.log("Warning: " + AS_FOUND_NOTE)
+            elif down:
+                note = TURNED_DOWN_NOTE.format(", ".join(down)) + " " + note
+                self.log("Warning: " + TURNED_DOWN_NOTE.format(", ".join(down)))
             viewer.build_viewer(placed, os.path.join(out_dir, "viewer.html"), title=title, note=note, single=single)
             with open(os.path.join(out_dir, "report.json"), "w") as f:
                 json.dump(report, f, indent=2, default=float)
             self.last_report = report
             tlog.logger.info("Print files: " + json.dumps(
                 {"files": sorted(os.listdir(out_dir)), "parts": report["parts"]}, default=float))
-            self.note("exported the print files", scale=float(scale), model=self.model)
+            self.note("exported the print files", scale=float(scale), model=self.model,
+                      **({"fixes_turned_down": len(down)} if down else {}))
             self.log(f"Exported to {out_dir}")
             self.job["result"] = {"folder": out_dir, "files": sorted(os.listdir(out_dir)), "model": self.model,
+                                  "turned_down": down,
                                   "size_mm": report["assembly_size_mm"], "scale": report["scale"],
                                   "print_warnings": report["print_warnings"]}
         self._run("exporting", work)
