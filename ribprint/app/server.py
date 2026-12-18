@@ -264,10 +264,12 @@ def make_handler(app: App):
                     app.preview_parts = None   # the old model no longer matches what's found
                     return self._json({"ok": True})
                 if p == "/api/model":
-                    changed = S.set_model(data["model"])
-                    if changed:
-                        app.preview_parts = None   # the 3D model shown is the other one
-                    return self._json({"changed": changed, "model": S.model})
+                    r = S.set_model(data["model"], shown=app.preview_parts)
+                    if r["changed"]:
+                        # that model's own 3D preview if it was kept and nothing has changed
+                        # since, else none: the page builds a new one
+                        app.preview_parts = r["parts"]
+                    return self._json({"changed": r["changed"], "model": S.model, "kept": r["parts"] is not None})
                 if p == "/api/paint":
                     n = S.paint(data["axis"], data["i"], data["points"], data["radius_mm"],
                                 data["label"], data.get("depth", 1))

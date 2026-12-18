@@ -635,6 +635,85 @@ def test_gap_marks_show_but_never_print():
     assert not s.job["error"] and "names" in s.preview_info and "size_mm" not in s.preview_info
 
 
+def test_switching_back_shows_the_kept_3d_model():
+    """Switching to the other model and back shows the 3D preview kept from before at
+    once, with the same bone numbers, but only while nothing has changed: after an edit
+    or a height change it is built again, never shown out of date."""
+    import json
+    import urllib.request
+    from ribprint import scan_io
+    from ribprint.app.server import App, start
+    from ribprint.app.session import NO_EDIT
+    app = App()
+    s = app.session
+    shape = (40, 40, 60)
+    s.scan = scan_io.Scan(hu=np.zeros(shape, np.float32), spacing=(1.0, 1.0, 1.0), origin=(0, 0, 0))
+    lab = np.zeros(shape, np.uint8)
+    lab[10:30, 10:30, 5:20] = 1                       # a block of bone
+    lab[15:25, 15:25, 26:50] = 2                      # cartilage, 6 voxels away
+    fixes = np.zeros(shape, np.uint8)
+    fixes[14:26, 14:26, 9:16] = seg.FIX_FILLED        # its inside was filled by the fixes
+    s.auto_fixed, s.fixes = lab, fixes
+    s.auto = s._model_labels()
+    s.edits = np.full(shape, NO_EDIT, np.uint8)
+    s.z_range, s.settings, s.extra = (0, 40), seg.Settings(), {}
+    httpd, url = start(app, 0)
+    base = url.split("/?")[0]
+
+    def call(path, body=None):
+        req = urllib.request.Request(base + path, headers={"X-Ribprint-Key": app.token},
+                                     data=None if body is None else json.dumps(body).encode())
+        return json.loads(urllib.request.urlopen(req, timeout=30).read())
+
+    def build():
+        call("/api/preview", {})
+        wait(s)
+        assert not s.job["error"], s.job["error"]
+        r = call("/api/preview")
+        assert r["current"] and r["parts"], r.keys()
+        return r
+    try:
+        fixed = build()
+        assert fixed["model"] == "fixed"
+        pc = s.ensure_pieces()
+        ids, names = pc.ids.copy(), list(pc.names)
+        r = call("/api/model", {"model": "found"})
+        assert r == {"changed": True, "model": "found", "kept": False}, r     # not built yet
+        r = call("/api/preview")
+        assert r["parts"] == [] and not r["current"]
+        found = build()
+        assert found["model"] == "found" and found["parts"] != fixed["parts"]
+        # back: the kept preview at once, as it was, and the bones are numbered as then
+        r = call("/api/model", {"model": "fixed"})
+        assert r == {"changed": True, "model": "fixed", "kept": True}, r
+        again = call("/api/preview")
+        assert again["current"] and again["model"] == "fixed" and again["parts"] == fixed["parts"]
+        assert again["gen"] == s.pieces_gen and again["size_mm"] == fixed["size_mm"]
+        assert again["slice_map"] == fixed["slice_map"]
+        pc = s.ensure_pieces()
+        assert (pc.ids == ids).all() and pc.names == names
+        # and forth: the one as found was kept too
+        assert call("/api/model", {"model": "found"})["kept"]
+        assert call("/api/preview")["parts"] == found["parts"]
+        # after an edit or a height change, no kept preview is shown: it is built again
+        for change in (lambda: call("/api/paint", {"axis": "z", "i": 20, "points": [[22, 20]], "radius_mm": 2.0,
+                                                    "label": 2, "depth": 1}),
+                       lambda: call("/api/range", {"lo": 0, "hi": 39})):
+            # from the one as found, up to date, to the one with the fixes, up to date
+            if not call("/api/model", {"model": "fixed"})["kept"]:
+                build()
+            assert call("/api/preview")["current"]
+            change()
+            r = call("/api/model", {"model": "found"})
+            assert r == {"changed": True, "model": "found", "kept": False}, r
+            r = call("/api/preview")
+            assert r["parts"] == [] and not r["current"]
+            assert not s._kept_previews              # nothing from before the change is left
+            build()
+    finally:
+        httpd.shutdown()
+
+
 def test_one_search_two_models():
     """One search gives both models: with the automatic fixes (the default, best for
     printing) and as found, with everything a fix added taken back out. Switching needs
@@ -676,7 +755,7 @@ def test_one_search_two_models():
     except Busy:
         pass
     s.job["busy"] = False
-    assert s.set_model("found") and s.model == "found" and not s.set_model("found")
+    assert s.set_model("found")["changed"] and s.model == "found" and not s.set_model("found")["changed"]
     assert s.history[-1]["action"] == "chose the model " + MODELS["found"]
     found = s.labels().copy()
     assert (s.auto_fixed == before).all()        # the model with the fixes is kept as it was
@@ -700,14 +779,14 @@ def test_one_search_two_models():
     assert (s.labels() == found).all() and (s.auto_fixed == before).all()
 
     # back to the model with the fixes: exactly as it was
-    assert s.set_model("fixed")
+    assert s.set_model("fixed")["changed"]
     assert (s.labels() == with_edit).all()
 
     # the print files and the report say which model they are
     with tempfile.TemporaryDirectory() as tmp:
         s.export(tmp, "with fixes"); wait(s)
         a = s.job["result"]["folder"]
-        assert s.set_model("found")
+        assert s.set_model("found")["changed"]
         s.export(tmp, "as found"); wait(s)
         b = s.job["result"]["folder"]
         assert s.job["result"]["model"] == "found"
@@ -945,6 +1024,7 @@ if __name__ == "__main__":
     test_old_model_not_served_after_opening_another_scan()
     test_gap_marks_show_but_never_print()
     test_one_search_two_models()
+    test_switching_back_shows_the_kept_3d_model()
     test_delete_never_takes_found_tissue_through_paint()
     test_app_flow()
     test_open_nrrd_file()

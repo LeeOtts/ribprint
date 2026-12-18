@@ -81,6 +81,7 @@ class Session:
         self.pieces_gen = 0       # goes up whenever the split has to be worked out again
         self.preview_info = {}    # piece names and sizes for the 3D preview's clicks
         self.model_version = 0    # goes up whenever the model changes: a 3D preview built before is out of date
+        self._kept_previews = {}  # model -> its up-to-date 3D preview, kept when switching away (see set_model)
         self.chest = None         # (first, last+1) slice of the rib cage, from the automatic step
         self.last_undone_piece = 0
         self._screen = None       # where the 3D preview draws the voxels (for the lasso)
@@ -255,6 +256,7 @@ class Session:
                 self.model = "fixed"      # each scan starts with the model best for printing
                 self._screen = None
                 self.preview_info = {}
+                self._kept_previews = {}
                 self.edits = np.full(scan.hu.shape, NO_EDIT, np.uint8)
                 self.undo_stack = []
                 self._pieces_changed()
@@ -325,6 +327,7 @@ class Session:
             self.auto = self._model_labels()
             self.live = None    # the finished result takes over from the preview in one step
             self._pieces_changed()
+            self._kept_previews = {}     # previews of the last search's models are gone for good
             self.extra = {
                 "discs": int(ndi.label(m["discs"])[1]),
                 "calcium_spots": int(ndi.label(m["calcium"])[1]),
@@ -378,10 +381,17 @@ class Session:
         lab[(self.fixes & seg.FIX_WAS_CARTILAGE) != 0] = 2
         return lab
 
-    def set_model(self, model):
+    def set_model(self, model, shown=None):
         """Show, preview and export the model with the automatic fixes ("fixed") or as
         found before them ("found"). Both come from the same search, so switching is
-        quick, and hand edits stay on top of either. Returns True if it changed."""
+        quick, and hand edits stay on top of either.
+
+        shown: the 3D preview's parts, as the page has them. If that preview is up to
+        date, it is kept, so coming back to this model shows it again at once, but only
+        while nothing has changed since: any edit, height change or new search moves
+        model_version on, and a preview from before that is never shown again.
+        Returns {"changed": bool, "parts": the kept preview of the new model, or None
+        when it has to be built}."""
         if model not in MODELS:
             raise ValueError("Unknown model: " + str(model))
         with self.lock:
@@ -390,12 +400,29 @@ class Session:
             if self.auto_fixed is None:
                 raise ValueError("Find bone and cartilage first")
             if model == self.model:
-                return False
+                return {"changed": False, "parts": None}
+            if shown and "size_mm" in self.preview_info and self.preview_info.get("model") == self.model:
+                self._kept_previews[self.model] = {"version": self.model_version, "parts": shown,
+                                                   "info": dict(self.preview_info), "screen": self._screen}
             self.model = model
             self.auto = self._model_labels()
-            self._pieces_changed()
-            self.note("chose the model " + MODELS[model])
-            return True
+            # the split into bones is the new model's (worked out again when needed), and
+            # the preview shown so far is the other model's
+            self.pieces = None
+            self.pieces_gen += 1
+            self.preview_info.pop("size_mm", None)
+            kept = self._kept_previews.get(model)
+            parts = None
+            if kept is not None and kept["version"] == self.model_version:
+                # nothing has changed since this model's preview was built: show it again.
+                # The split comes out the same as then, so its bone numbers still hold.
+                self.preview_info = dict(kept["info"], gen=self.pieces_gen)
+                self._screen = kept["screen"]
+                parts = kept["parts"]
+            self._kept_previews = {m: k for m, k in self._kept_previews.items()
+                                   if k["version"] == self.model_version}
+            self.note("chose the model " + MODELS[model] + (" (3D model kept from before)" if parts else ""))
+            return {"changed": True, "parts": parts}
 
     # ---------- slices ----------
     def slice_bytes(self, axis: str, i: int, window: str = "soft", fixes: bool = False) -> bytes:
@@ -609,7 +636,7 @@ class Session:
             parts, _ = viewer.parts_payload(placed, {"bone": 150_000, "cartilage": 60_000, "calcium": None},
                                             face_ids=face_ids)
             self.preview_info = {"gen": gen, "names": pc.names if pc else [],
-                                 "ml": [round(float(v), 2) for v in pc.ml] if pc else []}
+                                 "ml": [round(float(v), 2) for v in pc.ml] if pc else [], "model": self.model}
             if self.model_version == version:
                 # life size (100%), for the print size and printer fit check. Left out when
                 # the model changed while this was built (say the height sliders moved):

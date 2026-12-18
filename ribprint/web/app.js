@@ -782,7 +782,9 @@ $$("#tools button").forEach(b => b.onclick = () => pickTool(b.dataset.tool));
 $$("#labels button").forEach(b => b.onclick = () => { $$("#labels button").forEach(x => x.classList.remove("on")); b.classList.add("on"); st.label = parseInt(b.dataset.label); });
 $("#c_overlay").onchange = refreshAll;
 $("#c_fixes").onchange = () => { enable(); refreshAll(); };
-// one search gives both models: switching needs no new search, only a new 3D preview
+// one search gives both models: switching needs no new search. The 3D preview of the model left
+// behind is kept, and coming back shows it again at once if nothing has changed since (no edit,
+// height change or new search); otherwise a new one is built.
 for (const radio of $$("input[name=model]")) radio.onchange = async () => {
   const model = radio.value;
   if (st.busy || !st.hasLabels) { setModelPick(); return; }
@@ -795,6 +797,14 @@ for (const radio of $$("input[name=model]")) radio.onchange = async () => {
       ? "Showing the model as found, before the automatic fixes: " + AS_FOUND_WHY
       : "Showing the model with the automatic fixes (best for printing).");
     markStale(); enable(); refreshAll();
+    if (r.kept) {
+      const p = await api("preview");
+      // only if it is still this model's and still up to date (nothing changed while asking)
+      if (p.current && p.model === r.model && st.info.model === r.model && p.parts && p.parts.length) {
+        await show3d(p, true); st.stale3d = false; enable();
+        return;
+      }
+    }
     if (had3d) start("preview", {});
   } catch (err) { setModelPick(); setLog(err.message, true); }
 };
