@@ -683,18 +683,26 @@ def test_switching_back_shows_the_kept_3d_model():
         assert r["parts"] == [] and not r["current"]
         found = build()
         assert found["model"] == "found" and found["parts"] != fixed["parts"]
-        # back: the kept preview at once, as it was, and the bones are numbered as then
+        # back: the kept preview at once, as it was
         r = call("/api/model", {"model": "fixed"})
         assert r == {"changed": True, "model": "fixed", "kept": True}, r
         again = call("/api/preview")
         assert again["current"] and again["model"] == "fixed" and again["parts"] == fixed["parts"]
         assert again["gen"] == s.pieces_gen and again["size_mm"] == fixed["size_mm"]
         assert again["slice_map"] == fixed["slice_map"]
-        pc = s.ensure_pieces()
-        assert (pc.ids == ids).all() and pc.names == names
         # and forth: the one as found was kept too
         assert call("/api/model", {"model": "found"})["kept"]
         assert call("/api/preview")["parts"] == found["parts"]
+        # "Click to delete" works on a kept preview straight away, and takes the bone it was
+        # drawn with: the split into bones, worked out again, numbers them as before
+        assert call("/api/model", {"model": "fixed"})["kept"]
+        again = call("/api/preview")
+        rib = max(range(1, len(names)), key=lambda i: (ids == i).sum())       # the block of bone
+        r = call("/api/delete_piece", {"piece": rib, "gen": again["gen"], "force": True})
+        assert r.get("deleted") == int((ids == rib).sum()) > 0 and r["gen"] == again["gen"], r
+        pc = s.ensure_pieces()
+        assert (pc.ids == ids).all() and pc.names == names
+        assert call("/api/undo", {})["undone"]
         # after an edit or a height change, no kept preview is shown: it is built again
         for change in (lambda: call("/api/paint", {"axis": "z", "i": 20, "points": [[22, 20]], "radius_mm": 2.0,
                                                     "label": 2, "depth": 1}),

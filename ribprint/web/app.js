@@ -639,7 +639,10 @@ async function click3d(e) {
     return;
   }
   try {
-    let r = await api("delete_piece", { piece: hit.id, gen: pieces3d.gen });
+    // the first delete after switching back to a kept 3D model works out the separate bones again
+    const slow = setTimeout(() => setLog("Telling the separate bones apart…"), 400);
+    let r;
+    try { r = await api("delete_piece", { piece: hit.id, gen: pieces3d.gen }); } finally { clearTimeout(slow); }
     if (r.needs_confirm) {
       if (!(await ask(bigQuestion(r), "", false))) return;
       r = await api("delete_piece", { piece: hit.id, gen: pieces3d.gen, force: true });

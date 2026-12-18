@@ -536,10 +536,16 @@ class Session:
         """Delete piece number pid (as given out with the 3D preview or by a click
         on a slice). gen must match, or the numbers are out of date."""
         with self.lock:
-            pc = self.pieces
-            if pc is None or (gen is not None and int(gen) != self.pieces_gen):
+            if self.auto is None:
+                raise ValueError("Find tissues first")
+            if (gen is not None and int(gen) != self.pieces_gen) or (gen is None and self.pieces is None):
                 return {"deleted": 0, "stale": True,
                         "message": "The 3D model is out of date. Press “Update 3D preview”, then click again."}
+            # the split may have been let go while its numbers still hold, as when switching
+            # back to a model whose 3D preview was kept: the same labels split the same way
+            pc = self.ensure_pieces()
+            if pc is None:
+                return {"deleted": 0, "message": "Nothing there to delete"}
             pid = int(pid)
             if not 0 < pid < len(pc.names):
                 return {"deleted": 0, "message": "Nothing there to delete"}
