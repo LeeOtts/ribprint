@@ -78,14 +78,17 @@ Run it on a scan (a DICOM folder, or one `.nrrd`, `.nii.gz` or `.mha` file) and 
 | `print_model.3mf` | **everything in one file, as three separate parts** (bone, cartilage and discs, calcium), lined up in place and already named and coloured, so your slicer can give each part its own filament. The easiest file for a colour print. | one filament per part |
 | `bone.stl` | ribs, spine, breastbone | ivory PLA |
 | `cartilage.stl` | costal cartilage **and** spinal discs (same material) | translucent yellow PLA |
-| `calcium.stl` | calcium buildup found inside cartilage or discs | red PLA |
-| `all_parts.stl` | everything, for a one-colour print | |
+| `calcium.stl` | possible calcium buildup: spots inside cartilage or discs as bright as calcium | red PLA |
+| `all_parts.stl` | everything merged into one closed surface, for a one-colour print | |
 | `viewer.html` | one-file 3D viewer to share: turn, zoom, hide parts, download the 3MF or STLs (slightly simplified copies; the files above have full detail) | |
 | `report.json` | what was found and fixed, and places worth checking by hand | |
 
 All parts are life size, in millimetres, and lined up with each other, so a
 multi-colour print lines up in the slicer. Bones you deleted in the app are left out
-of every file.
+of every file. After an export the app says if a file isn't watertight, or if
+`all_parts.stl` has separate surfaces (loose pieces, or hollows sealed inside a
+bone), so you know what to look for in the slicer preview. `report.json` lists the
+same, with the print's size.
 
 ### Printing in colour with the 3MF
 
@@ -144,6 +147,23 @@ Checked in Bambu Studio 2.9, OrcaSlicer 2.5, PrusaSlicer 2.7 and UltiMaker Cura 
   (the CD's DICOMDIR index, screenshots and dose reports that can show the name in the
   picture itself) are left out. It tells you how many it left out.
 
+### See what the fixes did
+
+One search gives two models. The model **with the automatic fixes** is the one meant
+for printing. The model **as found** is the same search with everything the fixes
+added taken back out: filled bone insides and sealed pinholes, rib ends made solid
+where they meet their cartilage, and bone or cartilage joined across a gap. What was
+left out (dye, shoulder blades, loose bits in the belly) stays out of both.
+
+In the app, tick **show automatic fixes** under the slices to colour what the fixes
+added (purple: filled, teal: sealed rib end, green: joined across a gap). To see the
+model without them, pick **As found, before the fixes** in step 4, then preview or
+export it as usual. Switching needs no new search, and your hand edits stay on top of
+either model. `report.json` says which model was exported and how much each fix added
+(`fixes_ml`, in ml). Hollow bones, open rib ends and gaps in the model as found often
+come from the scan itself (faint bone or cartilage, noise), not from an injury, so
+compare it with the slices before reading anything into it.
+
 ## Use the desktop app
 
 Double-click the app you downloaded (see [Download](#download-nothing-else-to-install)
@@ -169,7 +189,8 @@ above). There is nothing to install first. Then:
    specks and Export print files all work there (from the small card on the right,
    which **Hide panel** tucks away). **← Back to scan**, the **Scan** tab or Esc
    brings back the slices and settings; **Full screen** above the small 3D view, or
-   the **3D model** tab, goes back to the model.
+   the **3D model** tab, goes back to the model. Click a spot on the model to see it
+   on the slices: the app goes back to the **Scan** page with the crosshairs there.
 2. **Find bone and cartilage** again only if you want other settings: the sliders
    set how bright bone, cartilage and calcium must be. The shoulder blades, collar
    bones and arm bones are left out, so the model is the rib cage, spine and
@@ -179,6 +200,11 @@ above). There is nothing to install first. Then:
 3. **Touch up** on the front, side and top-down slices: *Paint* or *Erase* bone,
    cartilage, disc or calcium, or *Delete piece* to remove one bone. Ctrl+Z undoes.
    Hand edits survive re-running step 2.
+   **Spots to check** (at the top of *Touch up*) counts the places where the search
+   joined bone or cartilage across a gap, left a gap open, or found loose cartilage.
+   **Show on the slices** puts the crosshairs on the first one, and **Next** and
+   **Previous** step through the rest. Untick **show colours** to see the scan itself
+   there: a gap can be real, or tissue too faint to find.
    **Delete a bone in 3D**: press **Click to delete** above the 3D view, point at a
    bone (it turns red), and click. Only that bone goes: ribprint splits the model into
    the spine, each rib, the breastbone and any other loose bones (the skeleton is
@@ -203,6 +229,15 @@ above). There is nothing to install first. Then:
    export goes into a new folder of its own inside the folder you pick, named after the
    title and the date and time (for example `3D model from CT scan 2026-12-13 19-30`),
    so several exports never mix or overwrite each other. Or save a copy of the scan without patient details to send to someone.
+   Above the preview button you choose the model: **With the automatic fixes (best
+   for printing)** or **As found, before the fixes** (see
+   [See what the fixes did](#see-what-the-fixes-did)). The export button and
+   `report.json` say which one you export.
+   Once the 3D preview is built, the print's size shows under **Print size** (width ×
+   depth × height in mm). Open **Check it fits my printer** and type your printer's
+   build space: it says whether the model fits as it stands, and if it doesn't,
+   **Shrink every part together to …%** sets the print size so it does, keeping the
+   parts lined up. Your printer's size is remembered.
 
 **Dark mode**: the app starts light or dark to match your computer. Press **Dark mode**
 (or **Light mode**) at the top right to switch; it remembers your pick next time. The
@@ -354,8 +389,10 @@ themselves, and each part is given back the small volume the smoothing took.
   that are brighter than muscle are joined, which can hide a real separation. Faint,
   thin cartilage can also be missed, which can make a healthy rib tip look detached.
   The app marks every join (blue balls in 3D) and, with *Join small gaps in
-  cartilage* unticked, every gap it left open (pink balls). `report.json` lists them
-  too. Check each marked spot against the slices.
+  cartilage* unticked, every gap it left open (pink balls). Green balls mark where
+  bone was joined across a gap. In the model as found, the joins come out again and
+  their balls show the gaps instead. `report.json` lists them too, and **Spots to
+  check** steps through them on the slices. Check each marked spot against the slices.
 - MRI is not supported yet.
 - Not a medical device. For understanding and education, not diagnosis.
 

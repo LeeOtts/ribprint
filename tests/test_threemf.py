@@ -154,6 +154,34 @@ def test_missing_parts_left_out():
             pass
 
 
+def test_touching_parts_stl():
+    """The one-colour print (all_parts.stl) is the outside of all the parts together:
+    no doubled walls where they touch, and no calcium shell sealed inside."""
+    bone = np.zeros((30, 30, 60), bool)
+    bone[6:24, 6:24, 5:30] = True
+    cart = np.flip(bone, axis=2).copy()
+    calcium = np.zeros_like(bone)
+    calcium[12:16, 12:16, 35:39] = True
+    cart[calcium] = False
+    masks = {"bone": bone, "cartilage": cart, "calcium": calcium}
+    placed, single = meshlib.print_meshes(masks, (2, 1, 0.8), 0.5, smooth=0)
+    assert set(placed) == set(masks)
+    assert np.allclose(meshlib.assembly_size(placed), [20, 9, 18])
+    with tempfile.TemporaryDirectory() as tmp:
+        report = {"parts": {}}
+        meshlib.save_stls(placed, single, tmp, report, lambda _: None)
+        assert not report["print_warnings"]
+        one = trimesh.load(os.path.join(tmp, "all_parts.stl"))
+        assert one.is_volume and one.body_count == 1 and one.euler_number == 2
+        assert np.allclose(one.bounds, [[-10, -4.5, 0], [10, 4.5, 18]])
+    for invalid in (0, -1, float("inf"), float("nan")):
+        with np.testing.assert_raises(ValueError):
+            meshlib.print_meshes(masks, (1, 1, 1), invalid)
+    masks["cartilage"] = masks["calcium"] = np.zeros_like(bone)
+    placed, single = meshlib.print_meshes(masks, (1, 1, 1))
+    assert single is None and list(placed) == ["bone"]
+
+
 NODE_SCRIPT = r"""
 const fs = require("fs"), vm = require("vm");
 const ctx = { Blob, Response, TextEncoder, atob, console, Uint8Array, Map,
@@ -166,6 +194,9 @@ vm.runInContext(fs.readFileSync(process.argv[2], "utf8") + "\nthis.RibViewer = R
   for (const p of model.parts) parts.push({ ...p, mesh: await ctx.RibViewer.unpack(p.data) });
   const blob = await ctx.RibViewer.threemfBlob(parts, model.title);
   fs.writeFileSync(process.argv[4], Buffer.from(await blob.arrayBuffer()));
+  const one = await ctx.RibViewer.unpack(model.single);
+  const stl = ctx.RibViewer.stlBlob([{mesh: one}]);
+  fs.writeFileSync(process.argv[4] + ".stl", Buffer.from(await stl.arrayBuffer()));
 })().catch(e => { console.error(e); process.exit(1); });
 """
 
@@ -178,15 +209,23 @@ def test_viewer_download():
         print("  (Node.js not installed: viewer 3MF check skipped)")
         return
     placed = sample_parts()
-    parts, _ = viewer.parts_payload(placed)
+    single = trimesh.creation.box((30, 20, 15))
     with tempfile.TemporaryDirectory() as tmp:
         js, model, out = (os.path.join(tmp, n) for n in ("run.js", "model.json", "v.3mf"))
         open(js, "w").write(NODE_SCRIPT)
-        json.dump({"title": "Viewer test", "parts": parts}, open(model, "w"))
+        html = os.path.join(tmp, "viewer.html")
+        viewer.build_viewer(placed, html, title="Viewer test", single=single)
+        with open(html, encoding="utf-8") as f:
+            payload = f.read().split('<script id="model" type="application/json">')[1].split("</script>")[0]
+        with open(model, "w", encoding="utf-8") as f:
+            f.write(payload)
         core = os.path.join(ROOT, "ribprint", "web", "viewer_core.js")
         r = subprocess.run([node, js, core, model, out], capture_output=True, text=True, timeout=120)
         assert r.returncode == 0, r.stderr
         got = read_3mf(out)
+        # the viewer's one-colour download is the one-colour surface, not the parts stacked
+        downloaded = trimesh.load(out + ".stl")
+        assert downloaded.is_volume and np.allclose(downloaded.extents, single.extents)
         # the screen copy stores corners to about 1/65535 of the part's size
         check_file(got, placed, 0.01)
         assert got["whole"][1] == "Viewer test"
@@ -196,5 +235,6 @@ if __name__ == "__main__":
     t = time.time()
     test_parts_named_coloured_and_in_place()
     test_missing_parts_left_out()
+    test_touching_parts_stl()
     test_viewer_download()
     print(f"3MF test passed ({time.time() - t:.1f}s)")

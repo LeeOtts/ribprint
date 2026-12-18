@@ -23,11 +23,14 @@ PART_STYLE = {
     # marks shown in the app's 3D preview only, never printed
     "joins": ("Cartilage joined across a gap: check here", "#2F9BFF", 1.0, ""),
     "gaps": ("Possible cartilage gap: check here", "#FF3FD2", 1.0, ""),
+    "bone_joins": ("Bone joined across a gap: check here", "#22C55E", 1.0, ""),
+    "bone_gaps": ("Gap in bone (joined in the model with fixes): check here", "#22C55E", 1.0, ""),
 }
 # filament / extruder number for each part in the .3mf files (always the same, so
 # filament 3 is always the red one)
 SLOTS = {"bone": 1, "cartilage": 2, "calcium": 3}
 MAX_FACES = {"bone": 300_000, "cartilage": 120_000, "calcium": None}
+SINGLE_MAX_FACES = 400_000    # the one-colour surface the viewer can download (all_parts.stl)
 
 
 def _pack(mesh) -> str:
@@ -102,11 +105,18 @@ def parts_payload(meshes: dict, max_faces: dict | None = None, face_ids=None) ->
 
 
 def build_viewer(meshes: dict, out_path: str, title: str = "3D model from CT scan",
-                 note: str = "") -> dict:
+                 note: str = "", single=None) -> dict:
     """meshes: {'bone': trimesh, 'cartilage': trimesh, 'calcium': trimesh}, already
     placed for printing (mm). Writes out_path, returns a small summary."""
     parts, summary = parts_payload(meshes)
-    payload = json.dumps({"title": title, "note": note, "parts": parts})
+    if single is not None and len(single.faces) > SINGLE_MAX_FACES:
+        try:                      # a slightly simplified copy, like the parts, so the page stays small
+            single = single.simplify_quadric_decimation(face_count=SINGLE_MAX_FACES)
+        except Exception:
+            pass                  # fast_simplification not installed: keep full detail
+    # Keep the one-colour surface out of the scene. Decode it only on download.
+    payload = json.dumps({"title": title, "note": note, "parts": parts,
+                          "single": _pack(single) if single is not None and len(single.faces) else None})
     core = (Path(__file__).parent / "web" / "viewer_core.js").read_text(encoding="utf-8")
     html = (TEMPLATE.replace("__TITLE__", _esc(title))
             .replace("__VIEWER_CORE__", core)
@@ -229,8 +239,19 @@ __VIEWER_CORE__
       b.onclick = () => RibViewer.download(RibViewer.stlBlob([p]), p.name + ".stl");
       dl.append(b);
     }
-    const all = document.createElement("button"); all.textContent = "Everything in one file (.stl)";
-    all.onclick = () => RibViewer.download(RibViewer.stlBlob(parts), "all_parts.stl"); dl.prepend(all);
+    if (MODEL.single) {
+      const all = document.createElement("button"); all.textContent = "One colour (.stl)";
+      all.onclick = async () => {
+        all.disabled = true; all.textContent = "Making the STL…";
+        try {
+          const mesh = await RibViewer.unpack(MODEL.single);
+          RibViewer.download(RibViewer.stlBlob([{mesh}]), "all_parts.stl");
+          all.textContent = "One colour (.stl)";
+        } catch (err) { all.textContent = "STL failed. Try again"; console.error(err); }
+        finally { all.disabled = false; }
+      };
+      dl.prepend(all);
+    }
     const mf = document.createElement("button"); mf.className = "primary";
     mf.textContent = "All parts, one colour each (.3mf)";
     mf.title = "One file for Bambu Studio, OrcaSlicer, PrusaSlicer or Cura: bone, cartilage and calcium as separate parts, lined up, so each gets its own filament. " +

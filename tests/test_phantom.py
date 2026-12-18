@@ -71,6 +71,7 @@ def test_noisy_scan_has_no_holes(verbose=False):
 
 
 def test_files_and_privacy():
+    import trimesh
     vol = make_phantom.build()
     with tempfile.TemporaryDirectory() as tmp:
         src = os.path.join(tmp, "scan")
@@ -85,6 +86,13 @@ def test_files_and_privacy():
         assert rep["spinal_discs_found"] >= 9
         assert rep["warnings"] == [] and "shoulders_ml" in rep["left_out"]
         assert rep["print_3mf"]["parts"] == ["bone", "cartilage", "calcium"]
+        # the one-colour file is one closed outside surface, the size the report says
+        assert rep["single_colour"]["watertight"]
+        assert all("not watertight" not in w for w in rep["print_warnings"])
+        one = trimesh.load(os.path.join(out, "all_parts.stl"))
+        assert one.is_watertight and one.is_winding_consistent
+        assert np.allclose(one.extents, rep["single_colour"]["size_mm"], atol=0.051)
+        assert set(rep["fixes_ml"]) == {"filled", "bridged", "joined", "sealed"} and rep["fixes_ml"]["filled"] > 0
         for f in os.listdir(out):
             data = open(os.path.join(out, f), "rb").read()
             if f.endswith(".3mf"):                      # zipped: check what's inside
@@ -258,11 +266,15 @@ def test_thin_cartilage_and_hollow_rib_ends(verbose=False):
         "cart_found": (c & tc).sum() / tc.sum(),
         "cart_precision": (c & tc).sum() / c.sum(),
         "bone_holes": holes_through(b & ~ndi.binary_dilation(truth == 3, iterations=3)),
+        # the solid rib ends are the automatic fixes' work, and every voxel of it is marked,
+        # so the app can show it and give the model as found without it
+        "rib_end_marked_as_fix": (((m["fixes"] & segment.FIX_KIND) != 0) & marrow).sum() / marrow.sum(),
     }
     if verbose:
         print("thin cartilage, hollow rib ends: " + ", ".join(
             f"{a} {v:.2f}" if isinstance(v, float) else f"{a} {v}" for a, v in r.items()))
     assert r["rib_end_inside_bone"] > 0.8 and r["worst_rib_end"] > 0.7
+    assert r["rib_end_marked_as_fix"] > 0.75
     assert r["thin_cart_found"] > 0.6
     assert r["cart_found"] > 0.8 and r["cart_precision"] > 0.75
     assert r["bone_holes"] <= 4

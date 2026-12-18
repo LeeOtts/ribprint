@@ -42,7 +42,7 @@
       <label class="sl">Calcium starts at <b id="v_calc">200</b> HU
         <input type="range" id="s_calc" min="150" max="450" step="10" value="200"></label>
       <label class="ck"><input type="checkbox" id="c_discs" checked> Spinal discs (printed with cartilage)</label>
-      <label class="ck"><input type="checkbox" id="c_calc" checked> Calcium buildup</label>
+      <label class="ck"><input type="checkbox" id="c_calc" checked> Possible calcium buildup</label>
       <label class="ck" title="Left out unless ticked, so the model is the rib cage, spine and breastbone"><input type="checkbox" id="c_shoulders"> Shoulder blades, collar bones and arms</label>
       <label class="ck" title="Untick to leave short gaps in the cartilage open, for example to look for a rib tip that has come apart. Either way the 3D model marks each spot to check."><input type="checkbox" id="c_join" checked> Join small gaps in cartilage</label>
       <button id="btnFind" class="primary wide" disabled>Find bone and cartilage</button>
@@ -52,6 +52,12 @@
 
     <section id="secTouch">
       <h2>2. Touch up</h2>
+      <div id="gapReview" class="sliceOnly" hidden>
+        <div id="gapLabel" role="status"></div>
+        <div class="row2"><button id="gapPrev" hidden>Previous</button><button id="gapNext">Show on the slices</button></div>
+        <p class="hint">Places the automatic search joined across a gap, left a gap open, or found loose cartilage.
+          Untick “show colours” to check the scan itself at the crosshairs: a gap can be real, or faint tissue.</p>
+      </div>
       <div class="sliceOnly">
       <div class="tools" id="tools">
         <button data-tool="look" class="on" title="Click to move the other views to that spot">Look</button>
@@ -91,12 +97,31 @@
 
     <section id="secExport">
       <h2>4. Preview and export</h2>
+      <div id="modelPick" hidden role="radiogroup" aria-label="Which model to show and export">
+        <label class="ck" title="Bone insides filled, pinholes and rib ends sealed, and short gaps in bone and cartilage joined: best for printing"><input type="radio" name="model" value="fixed" checked> With the automatic fixes (best for printing)</label>
+        <label class="ck" title="The same search, with everything the automatic fixes added taken back out. Switching needs no new search, and hand edits stay on top of either model."><input type="radio" name="model" value="found"> As found, before the fixes</label>
+        <p class="hint" id="fixHint"></p>
+      </div>
       <button id="btnPreview" class="wide" disabled>Update 3D preview</button>
       <p class="hint" id="previewHint"></p>
       <label class="sl">Title for the viewer
         <input id="title" value="3D model from CT scan"></label>
       <label class="sl">Print size <b id="v_scale">100</b>%
-        <input type="range" id="s_scale" min="25" max="150" step="5" value="100"></label>
+        <input type="range" id="s_scale" min="25" max="150" step="1" value="100"></label>
+      <div id="printMeasure" hidden>
+        <div id="modelSize" role="status"></div>
+        <details id="printer">
+          <summary>Check it fits my printer</summary>
+          <p class="hint">Your printer's build space in mm. Leave room for a brim and supports.</p>
+          <div class="axes">
+            <label>Width X<input type="number" id="bedX" min="1" step="any"></label>
+            <label>Depth Y<input type="number" id="bedY" min="1" step="any"></label>
+            <label>Height Z<input type="number" id="bedZ" min="1" step="any"></label>
+          </div>
+          <p id="fitStatus" role="status" class="hint"></p>
+          <button id="btnFit" class="wide" hidden></button>
+        </details>
+      </div>
       <button id="btnExport" class="primary wide" disabled>Export print files…</button>
       <button id="btnAnon" class="wide" disabled>Save scan copy without patient details…</button>
       <button id="btnLog" class="wide" title="A text file listing every step (open, find, paint, erase, delete, undo) with sizes and slice numbers, no patient details. Share it when reporting a problem.">Save a log of what was done…</button>
@@ -110,7 +135,7 @@
     <div class="view" data-axis="x"><div class="vt">Side <span></span></div><canvas></canvas></div>
     <div class="view" data-axis="z"><div class="vt">Top-down <span></span></div><canvas></canvas></div>
     <div class="view" id="v3d"><div class="vt">3D <span id="t3d">the 3D model appears here once a scan is open</span>
-      <span class="vbtn"><button id="btnCut3d" class="cut" title="Then click a bone in the 3D model to delete just that bone">Click to delete</button><button id="btnLasso" class="cut" title="Then draw a loop around the bits to remove: everything of the chosen kind inside the loop goes, front to back">Lasso delete</button><select id="lassoWhat" hidden title="What the lasso removes"><option value="2">cartilage</option><option value="1">bone</option><option value="1,2">bone and cartilage</option><option value="1,2,3,4">everything</option></select><button id="btnMarks" hidden title="Show or hide the balls marking cartilage gaps to check (blue: joined, pink: left open)">Gap marks</button><button id="btnFull" title="Show the 3D model full screen">Full screen</button><button data-v="front">Front</button><button data-v="back">Back</button><button data-v="left">Left</button><button data-v="right">Right</button></span></div>
+      <span class="vbtn"><button id="btnCut3d" class="cut" title="Then click a bone in the 3D model to delete just that bone">Click to delete</button><button id="btnLasso" class="cut" title="Then draw a loop around the bits to remove: everything of the chosen kind inside the loop goes, front to back">Lasso delete</button><select id="lassoWhat" hidden title="What the lasso removes"><option value="2">cartilage</option><option value="1">bone</option><option value="1,2">bone and cartilage</option><option value="1,2,3,4">everything</option></select><button id="btnMarks" hidden title="Show or hide the balls marking spots to check (blue: cartilage joined across a gap, pink: cartilage gap, green: bone gap, joined in the model with the automatic fixes)">Gap marks</button><button id="btnFull" title="Show the 3D model full screen">Full screen</button><button data-v="front">Front</button><button data-v="back">Back</button><button data-v="left">Left</button><button data-v="right">Right</button></span></div>
       <canvas id="c3d"></canvas><canvas id="c3dLoop"></canvas></div>
     <div id="work" hidden>
       <div class="card" role="status" aria-live="polite">
@@ -128,8 +153,11 @@
 
 <footer>
   <div id="legend"><i style="background:#4FA3FF"></i>bone <i style="background:#F2C94C"></i>cartilage
-    <i style="background:#F2994A"></i>disc <i style="background:#E03131"></i>calcium
+    <i style="background:#F2994A"></i>disc <i style="background:#E03131"></i>possible calcium
+    <span id="fixKey" hidden> · added by the fixes: <i style="background:#A855F7"></i>filled <i style="background:#00E5C0"></i>sealed rib end
+      <i style="background:#22C55E"></i>joined across a gap</span>
     <label><input type="checkbox" id="c_overlay" checked> show colours</label>
+    <label title="Colour what the automatic fixes added: filled insides of bones, sealed rib ends, and bone or cartilage joined across a gap. Only changes what the slices show, never the model."><input type="checkbox" id="c_fixes" disabled> show automatic fixes</label>
     <label><select id="window"><option value="soft">soft tissue view</option><option value="bone">bone view</option></select></label></div>
   <div id="log">Open a CT scan (a DICOM folder, or a .nrrd / .nii.gz / .mha file) to begin. ribprint then finds the bone and cartilage and builds the 3D model by itself. Nothing leaves this computer.</div>
   <button id="btnAbout" title="About ribprint, safety and licenses">Not a medical device · About</button>

@@ -1,6 +1,9 @@
 """Turning masks into clean, watertight, print-ready meshes."""
 from __future__ import annotations
 
+import gc
+from pathlib import Path
+
 import numpy as np
 import trimesh
 from scipy import sparse
@@ -208,10 +211,16 @@ def joined_meshes(masks: dict, spacing, smooth_iters: int = 15, min_piece_ml: di
             pieces.append(piece)
     if not pieces:
         return out
+    # trimesh meshes hold themselves in loops (through their caches), so the big ones made on
+    # the way are only freed by the garbage collector: free them now, before smoothing needs room
+    gc.collect()
     if passband is None:          # coarser voxels (quick preview, thick slices) need a wider band
         passband = 0.005 if float(np.mean(spacing)) < 1.2 else 0.01
     shape = next(iter(m for m in masks.values() if m is not None)).shape
-    moved, _stats = smooth_together(pieces, shape, 2 * int(smooth_iters), passband)
+    if smooth_iters:
+        moved, _stats = smooth_together(pieces, shape, 2 * int(smooth_iters), passband)
+    else:
+        moved = [vertices for vertices, _ in pieces]
     for name, v, (_v0, f) in zip(names, moved, pieces):
         mm = v * np.array(spacing)
         mm = mm[:, ::-1] + np.array(origin_mm, float)       # (z,y,x) -> (x,y,z)
@@ -219,6 +228,58 @@ def joined_meshes(masks: dict, spacing, smooth_iters: int = 15, min_piece_ml: di
         mesh.fix_normals()
         out[name] = mesh
     return out
+
+
+def tissue_meshes(masks, spacing, smooth=15, progress=None):
+    """Keep the same tissue boundaries for preview and both export paths."""
+    parts = joined_meshes({"bone": masks["bone"], "cartilage": masks["cartilage"]},
+                          spacing, smooth, min_piece_ml={"bone": 0.1 if smooth else 0,
+                                                        "cartilage": 0.03 if smooth else 0})
+    if progress:
+        progress("Making the calcium surface")
+    parts["calcium"] = mask_to_mesh(masks["calcium"], spacing, min(smooth, 5), min_piece_ml=0.0)
+    return parts
+
+
+def print_meshes(masks, spacing, scale=1.0, smooth=15, progress=None):
+    """Make aligned colour parts and a separate one-colour print from the same edits."""
+    if not np.isfinite(scale) or scale <= 0:
+        raise ValueError("Print scale must be a positive, finite number.")
+    parts = tissue_meshes(masks, spacing, smooth, progress)
+    placed = place_for_printing(parts, scale)
+    del parts
+    if not placed:
+        raise ValueError("Nothing left to export. Widen the height range or undo the last edit.")
+    single = None
+    if len(placed) > 1:
+        if progress:
+            progress("Making the one-colour surface")
+        for mesh in placed.values():
+            # lookups trimesh keeps (edges, adjacency...) can take several times the mesh's own
+            # memory; they are worked out again when needed, so free them for the next step
+            cache = getattr(mesh, "_cache", None)
+            if cache is not None:
+                cache.clear()
+        gc.collect()
+        # Concatenating closed meshes doubles every internal wall. Extract the
+        # outside of the labelled voxels instead, without filling real gaps.
+        union = masks["bone"] | masks["cartilage"] | masks["calcium"]
+        surface = joined_meshes({"all_parts": union}, spacing, smooth,
+                                min_piece_ml={"all_parts": 0.03 if smooth else 0})
+        del union
+        single = place_for_printing(surface, scale).get("all_parts")
+    return placed, single
+
+
+def assembly_bounds(meshes):
+    """Bounds across all placed parts, including the spaces between them."""
+    bounds = np.array([m.bounds for m in meshes.values()])
+    return bounds[:, 0].min(axis=0), bounds[:, 1].max(axis=0)
+
+
+def assembly_size(meshes):
+    lo, hi = assembly_bounds(meshes)
+    return (hi - lo).tolist()
 
 
 def mesh_report(mesh: trimesh.Trimesh) -> dict:
@@ -232,6 +293,42 @@ def mesh_report(mesh: trimesh.Trimesh) -> dict:
     }
 
 
+def print_warnings(report):
+    """Separate surfaces can be loose pieces or enclosed cavities. Don't remove either."""
+    warnings = []
+    parts = list(report["parts"].values())
+    if "single_colour" in report:
+        parts.append(report["single_colour"])
+    for info in parts:
+        if not info["watertight"]:
+            warnings.append(f"{info['file']} is not watertight. Check the layers in your slicer before printing.")
+    whole = report.get("single_colour") or parts[0]
+    if whole["pieces"] > 1:
+        warnings.append(f"{whole['file']} has {whole['pieces']} separate surfaces. Check the slicer preview for "
+                        "loose pieces and supports. Internal cavities can also count as separate surfaces.")
+    return warnings
+
+
+def save_stls(placed, single, out_dir, report, log):
+    """Record dimensions after scaling. Only the separate parts go into the 3MF."""
+    report["assembly_size_mm"] = assembly_size(placed)
+    log("3MF size (X × Y × Z): " + " × ".join(f"{v:.1f}" for v in report["assembly_size_mm"]) + " mm")
+    for name, mesh in [*placed.items(), ("all_parts", single)]:
+        if mesh is None:
+            continue
+        filename = name + ".stl"
+        mesh.export(str(Path(out_dir) / filename))
+        info = {"file": filename, **mesh_report(mesh)}
+        if name == "all_parts":
+            report["single_colour"] = info
+        else:
+            report["parts"][name] = info
+        log(f"Saved {filename} ({info['triangles']:,} triangles)")
+    report["print_warnings"] = print_warnings(report)
+    for warning in report["print_warnings"]:
+        log("Warning: " + warning)
+
+
 def place_for_printing(meshes: dict, scale: float = 1.0) -> dict:
     """Scale every part together and move them as one so the lowest point sits on
     the print bed (z=0), centred on x/y. Parts keep their positions relative to
@@ -241,8 +338,7 @@ def place_for_printing(meshes: dict, scale: float = 1.0) -> dict:
         return {}
     for m in live.values():
         m.apply_scale(scale)
-    allv = np.vstack([m.vertices for m in live.values()])
-    lo, hi = allv.min(0), allv.max(0)
+    lo, hi = assembly_bounds(live)
     shift = np.array([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]])
     for m in live.values():
         m.apply_translation(shift)

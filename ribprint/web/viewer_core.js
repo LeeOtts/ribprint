@@ -314,6 +314,7 @@ void main(){
           if (dist > 0 && dist < best) { best = dist; hit = { part: p.name, id: ids[t] }; }
         }
       }
+      if (hit) hit.xyz = e.map((origin, i) => origin + best * d[i]);
       return hit;
     }
     function eye() {

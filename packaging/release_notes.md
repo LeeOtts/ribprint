@@ -1,4 +1,28 @@
-### New in this version (since 0.3.21)
+### New in this version (since 0.3.22)
+
+**New: see what the automatic fixes did, and the model without them.** To make the model print solid, ribprint fills the soft inside of bones, seals rib ends where they meet their cartilage, and joins short gaps in bone and cartilage. The same search now also keeps track of everything each fix added. Tick **show automatic fixes** under the slices to colour it (purple: filled, teal: sealed rib end, green: joined across a gap). In step 4, pick **As found, before the fixes** to preview and export the model without them. Switching needs no new search, and your hand edits stay on top of either model. The model with the fixes is still the one you start with and the one meant for printing. Hollow bones, open rib ends and gaps in the model as found often come from the scan itself, not from an injury, and the app, the viewer and report.json say so.
+
+**New: green balls mark where bone was joined across a gap,** next to the blue (cartilage joined) and pink (gap left open) ones. Like them, they are never part of the print files.
+
+**New: Spots to check.** At the top of **Touch up**, step through every place the search joined across a gap, left a gap open or found loose cartilage. The crosshairs land on each one so you can compare it with the scan.
+
+**New: click the 3D model to see that spot on the slices.** The app goes back to the Scan page with the crosshairs there.
+
+**New: the print's size, and a check that it fits your printer.** Once the 3D preview is built, step 4 shows the print's width, depth and height in mm. Open **Check it fits my printer**, type your printer's build space, and it says whether the model fits. If it doesn't, one button shrinks every part together so it does. Your printer's size is remembered.
+
+**Fixed: all_parts.stl, the one-colour file, had double walls inside** where bone met cartilage, because the parts were simply put in one file. It is now one merged, closed surface, and so is the one-colour download in viewer.html.
+
+**New: print warnings after an export.** The app says if a file isn't watertight, or if the one-colour file has separate surfaces (loose pieces, or hollows sealed inside a bone), so you know what to look for in your slicer.
+
+**Fixed: an export that fails no longer leaves an empty folder behind.**
+
+**Fixed: after you open another scan, the troubleshooting report no longer includes the previous scan's export report.**
+
+**Faster: moving through the slices** no longer copies the whole scan for every slice shown.
+
+**Changed: the app now says "possible calcium",** and so does the note in viewer.html, since a CT can't say for sure what a bright spot is. The viewer's note also says that its colours are print materials and can't show an injury or healing.
+
+### Earlier changes (0.3.22)
 
 **Changed: ribprint has a new home on GitHub,** github.com/Lotsof3D/ribprint. The download links, the "newer version" note and the problem-report link now point there. Old links still lead to the right place.
 

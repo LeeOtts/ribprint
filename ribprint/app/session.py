@@ -4,6 +4,10 @@ slices, hand edits (paint, erase, delete a blob, undo), 3D preview and export.
 Labels: 0 nothing, 1 bone, 2 cartilage, 3 spinal disc, 4 calcium.
 Hand edits live in their own layer (255 = no edit), so re-running the automatic
 step with new settings keeps everything painted by hand.
+
+One search gives two models: with the automatic fixes (filled bone, sealed rib
+ends, bone and cartilage joined across gaps), or as found, with what those fixes
+added taken back out (see set_model). Hand edits go on top of either.
 """
 from __future__ import annotations
 
@@ -27,6 +31,13 @@ NAMES = {0: "nothing", 1: "bone", 2: "cartilage", 3: "disc", 4: "calcium"}
 VIEW_NAMES = {"z": "top-down", "y": "front", "x": "side"}
 NO_EDIT = 255
 THREEMF_NAME = "print_model.3mf"   # one file, bone / cartilage / calcium as separate coloured parts
+# the two models one search gives (see set_model)
+MODELS = {"fixed": "with the automatic fixes", "found": "as found, before the automatic fixes"}
+AS_FOUND_NOTE = ("This model is as found, before the automatic fixes. Hollow bones, open rib ends and gaps in it "
+                 "can come from the scan itself (faint bone or cartilage, noise), not from an injury.")
+# what the slice views draw for a voxel an automatic fix added, when asked to show them:
+# FIX_SHOWN + the fix's seg.FIX_* code, in place of its tissue label
+FIX_SHOWN = 10
 WINDOWS = {"soft": (50.0, 450.0), "bone": (400.0, 1800.0)}   # (level, width) in HU
 UNDO_LIMIT = 40
 HISTORY_LIMIT = 2000
@@ -39,7 +50,7 @@ BIG_PIECE_ML = {"spine": 0.0, "bone": 60.0, "cartilage": 40.0, "disc": 40.0, "ca
 # cores or a graphics card don't speed it up; older or busy laptops take up to about
 # twice as long. Shown in the app so a long step isn't mistaken for a frozen one.
 SECONDS_PER_MVOX = {"finding tissues": (2.0, 5.5), "building the 3D preview": (0.15, 0.6),
-                    "exporting": (0.4, 1.5)}
+                    "exporting": (0.6, 2.4)}    # with the one-colour all_parts.stl made as its own surface
 
 
 class Busy(Exception):
@@ -56,7 +67,10 @@ class Session:
         self.scan = None
         self.folder = ""
         self.source_file = ""     # set when the scan came from one .nrrd/.nii.gz/.mha file
-        self.auto = None          # uint8 labels from the automatic step
+        self.auto = None          # uint8 labels from the automatic step, for the model chosen (set_model)
+        self.auto_fixed = None    # ...the same with the automatic fixes, whichever model is chosen
+        self.fixes = None         # uint8 seg.FIX_* codes: where each automatic fix added tissue, 0 elsewhere
+        self.model = "fixed"      # which model is shown, previewed and exported: a key of MODELS
         self.edits = None         # uint8 hand edits, NO_EDIT where untouched
         self.undo_stack = []
         self.settings = seg.Settings()
@@ -66,6 +80,7 @@ class Session:
         self.pieces = None        # pieceslib.Pieces: the model split into separate bones
         self.pieces_gen = 0       # goes up whenever the split has to be worked out again
         self.preview_info = {}    # piece names and sizes for the 3D preview's clicks
+        self.model_version = 0    # goes up whenever the model changes: a 3D preview built before is out of date
         self.chest = None         # (first, last+1) slice of the rib cage, from the automatic step
         self.last_undone_piece = 0
         self._screen = None       # where the 3D preview draws the voxels (for the lasso)
@@ -236,7 +251,8 @@ class Session:
                     self.source_file = series_uid[len(scan_io.FILE_PREFIX):]
                 else:
                     self.source_file = folder if scan_io.is_volume_file(folder) else ""
-                self.auto = None
+                self.auto = self.auto_fixed = self.fixes = None
+                self.model = "fixed"      # each scan starts with the model best for printing
                 self._screen = None
                 self.preview_info = {}
                 self.edits = np.full(scan.hu.shape, NO_EDIT, np.uint8)
@@ -246,6 +262,7 @@ class Session:
                 self.range_by_hand = False
                 self.extra = {}
                 self.history = []
+                self.last_report = None   # the last export was of another scan
                 self.note("opened a scan", slices=int(scan.hu.shape[0]))
             tlog.logger.info("Scan: " + json.dumps(scan_facts(scan, folder, series_uid)))
             self.log(f"Loaded {scan.modality} scan: {scan.hu.shape[0]} slices, "
@@ -261,7 +278,7 @@ class Session:
         return {"open": True, "folder": os.path.basename(os.path.normpath(self.folder)),
                 "shape": list(s.hu.shape), "spacing": list(s.spacing), "modality": s.modality,
                 "description": s.description, "phi_fields": len(s.phi_found),
-                "z_range": list(self.z_range), "settings": asdict(self.settings),
+                "z_range": list(self.z_range), "settings": asdict(self.settings), "model": self.model,
                 "edits": int((self.edits != NO_EDIT).sum()) if self.edits is not None else 0,
                 "extra": self.extra}
 
@@ -302,8 +319,10 @@ class Session:
         lab[m["cartilage"]] = 2
         lab[m["discs"]] = 3
         lab[m["calcium"]] = 4
+        fixes = m["fixes"]
         with self.lock:
-            self.auto, self.settings = lab, st
+            self.auto_fixed, self.fixes, self.settings = lab, fixes, st
+            self.auto = self._model_labels()
             self.live = None    # the finished result takes over from the preview in one step
             self._pieces_changed()
             self.extra = {
@@ -313,6 +332,10 @@ class Session:
                 # where cartilage was joined across a gap, or a gap was left open: marked in 3D
                 "cartilage_joins": m["repairs"]["cartilage"],
                 "cartilage_gaps_open": m.get("cartilage_gaps_open", []),
+                # where bone was joined across a gap: marked in 3D too
+                "bone_joins": m["repairs"]["bone"],
+                # how much each automatic fix added (ml), whichever model is chosen
+                "fixes_ml": seg.fixes_ml(fixes, scan.spacing),
                 "loose_cartilage": m["loose_cartilage"][:20],
                 "left_out": m["left_out"],
                 "warnings": m["warnings"],
@@ -330,9 +353,10 @@ class Session:
         with self.lock:
             self.note("found bone and cartilage", bone_ml=_ml(self.auto == 1, scan.spacing),
                       cartilage_ml=_ml(self.auto == 2, scan.spacing))
-            ex = {k: v for k, v in self.extra.items() if k not in ("cartilage_joins", "cartilage_gaps_open")}
-            ex["cartilage_joins"] = len(self.extra.get("cartilage_joins") or [])
-            ex["cartilage_gaps_open"] = len(self.extra.get("cartilage_gaps_open") or [])
+            lists = ("cartilage_joins", "cartilage_gaps_open", "bone_joins")
+            ex = {k: v for k, v in self.extra.items() if k not in lists}
+            for k in lists:
+                ex[k] = len(self.extra.get(k) or [])
             tlog.logger.info("Found: " + json.dumps(ex, default=str))
             for w in self.extra.get("warnings") or []:
                 tlog.logger.warning("Shown to the user: " + str(w))
@@ -343,28 +367,67 @@ class Session:
             return None
         return np.where(self.edits != NO_EDIT, self.edits, self.auto)
 
+    def _model_labels(self):
+        """The automatic labels of the chosen model: with the automatic fixes, or as
+        found, with every voxel a fix added taken back out (and cartilage a bone
+        bridge was drawn through given back). Never changes auto_fixed."""
+        if self.model != "found" or self.fixes is None:
+            return self.auto_fixed
+        lab = self.auto_fixed.copy()
+        lab[(self.fixes & seg.FIX_KIND) != 0] = 0
+        lab[(self.fixes & seg.FIX_WAS_CARTILAGE) != 0] = 2
+        return lab
+
+    def set_model(self, model):
+        """Show, preview and export the model with the automatic fixes ("fixed") or as
+        found before them ("found"). Both come from the same search, so switching is
+        quick, and hand edits stay on top of either. Returns True if it changed."""
+        if model not in MODELS:
+            raise ValueError("Unknown model: " + str(model))
+        with self.lock:
+            if self.job["busy"]:
+                raise Busy("Wait for the current step to finish")
+            if self.auto_fixed is None:
+                raise ValueError("Find bone and cartilage first")
+            if model == self.model:
+                return False
+            self.model = model
+            self.auto = self._model_labels()
+            self._pieces_changed()
+            self.note("chose the model " + MODELS[model])
+            return True
+
     # ---------- slices ----------
-    def slice_bytes(self, axis: str, i: int, window: str = "soft") -> bytes:
+    def slice_bytes(self, axis: str, i: int, window: str = "soft", fixes: bool = False) -> bytes:
         """Header: uint16 width, uint16 height, float32 mm per row, float32 mm per
-        column, then grey pixels, then label pixels (one byte each)."""
+        column, then grey pixels, then label pixels (one byte each).
+
+        fixes=True draws each voxel an automatic fix added as FIX_SHOWN + its fix code
+        instead of its tissue (unless edited by hand), in either model. For show
+        only: it changes nothing in the model or the print files."""
         s = self.scan
         if s is None:
             raise ValueError("No scan open")
-        hu = s.hu
-        live = self.live
+        img, _, row_mm, col_mm = _cut(s.hu, None, axis, i, s.spacing)
+        live, auto, fx = self.live, self.auto, self.fixes
         if live is not None:
             # still searching: what's been found so far, with hand edits on top as in labels()
-            img, _, row_mm, col_mm = _cut(hu, None, axis, i, s.spacing)
             lb = np.zeros(img.shape, np.uint8)
             for k, ref in sorted(live.items()):
                 m = ref()
                 if m is not None:        # None: the search has just replaced it
                     lb[_cut(m, None, axis, i, s.spacing)[0]] = k
-            if self.edits is not None:
-                e = _cut(self.edits, None, axis, i, s.spacing)[0]
-                lb = np.where(e != NO_EDIT, e, lb)
+        elif auto is not None:
+            lb = _cut(auto, None, axis, i, s.spacing)[0]
         else:
-            img, lb, row_mm, col_mm = _cut(hu, self.labels(), axis, i, s.spacing)
+            lb = None
+        if lb is not None and self.edits is not None:
+            # only this slice: labels() would copy the whole scan for every slice shown
+            e = _cut(self.edits, None, axis, i, s.spacing)[0]
+            lb = np.where(e != NO_EDIT, e, lb)
+            if fixes and live is None and fx is not None:
+                f = _cut(fx, None, axis, i, s.spacing)[0] & seg.FIX_KIND
+                lb = np.where((f != 0) & (e == NO_EDIT), FIX_SHOWN + f, lb)
         lvl, wid = WINDOWS.get(window, WINDOWS["soft"])
         g = np.clip((img - (lvl - wid / 2)) / wid * 255, 0, 255).astype(np.uint8)
         if lb is None:
@@ -400,6 +463,14 @@ class Session:
     def _pieces_changed(self):
         self.pieces = None
         self.pieces_gen += 1
+        self._preview_outdated()
+
+    def _preview_outdated(self):
+        """The model has changed since the 3D preview was built: its size no longer
+        holds, and the page shows that preview only as out of date. A preview being
+        built right now is out of date too (see preview)."""
+        self.model_version += 1
+        self.preview_info.pop("size_mm", None)
 
     def ensure_pieces(self, progress=None):
         """The model split into separate bones (spine, each rib, breastbone...) and
@@ -457,6 +528,7 @@ class Session:
             flat = self.edits.reshape(-1)
             before = self._effective(idx)
             self.undo_stack.append((idx, flat[idx].copy(), {"piece": pid}))
+            self._preview_outdated()
             del self.undo_stack[:-UNDO_LIMIT]
             flat[idx] = 0
             self.note(f"deleted a piece of {name}" if name != "spine" else "deleted the spine",
@@ -472,6 +544,7 @@ class Session:
             idx, prev, meta = self.undo_stack.pop()
             before = self._effective(idx) if self.auto is not None else None
             self.edits.reshape(-1)[idx] = prev
+            self._preview_outdated()
             if meta.get("resplit"):
                 self._pieces_changed()
             self.last_undone_piece = int(meta.get("piece", 0))
@@ -493,6 +566,7 @@ class Session:
         if hi - lo < 2:
             raise ValueError("Keep at least two slices")
         self.z_range = (lo, hi)
+        self._preview_outdated()
         self.range_by_hand = True
         self.note("kept a height band", slices=f"{lo}-{hi}")
 
@@ -514,27 +588,16 @@ class Session:
             "calcium": lab == 4,
         }, sp
 
-    def _meshes(self, coarse, smooth=15, share=(0.0, 0.8)):
-        """Surfaces for bone, cartilage (with discs) and calcium. Bone and cartilage
-        are made together so they meet flush. Reports progress from share[0] to
-        share[1] of the job."""
-        masks, sp = self._masks(coarse)
-        a, b = share
-        self.progress(a, "Making the bone and cartilage surfaces")
-        parts = meshlib.joined_meshes({"bone": masks["bone"], "cartilage": masks["cartilage"]}, sp, smooth,
-                                      min_piece_ml={"bone": 0.1, "cartilage": 0.03})
-        self.progress(a + 0.95 * (b - a), "Making the calcium surface")
-        parts["calcium"] = meshlib.mask_to_mesh(masks["calcium"], sp, min(smooth, 5), min_piece_ml=0.0)
-        return parts
-
     def preview(self, done):
         def work():
             self.log("Building the 3D preview…")
+            version = self.model_version     # before anything is read: a change from here on is caught
             lab = self.labels()
             if lab is not None and not np.isin(lab[self.z_range[0]:self.z_range[1]], (1, 2, 3, 4)).any():
                 self._no_preview(done)
             del lab
-            raw = self._meshes(coarse=True, share=(0.0, 0.8))
+            self.progress(0.0, "Making the bone and cartilage surfaces")
+            raw = meshlib.tissue_meshes(*self._masks(coarse=True), progress=lambda t: self.progress(0.76, t))
             placed = meshlib.place_for_printing(raw)
             if not placed:                      # only crumbs too small to draw were left
                 self._no_preview(done)
@@ -547,7 +610,16 @@ class Session:
                                             face_ids=face_ids)
             self.preview_info = {"gen": gen, "names": pc.names if pc else [],
                                  "ml": [round(float(v), 2) for v in pc.ml] if pc else []}
+            if self.model_version == version:
+                # life size (100%), for the print size and printer fit check. Left out when
+                # the model changed while this was built (say the height sliders moved):
+                # then the page shows this preview as out of date, never as the model.
+                self.preview_info["size_mm"] = meshlib.assembly_size(placed)
             self._screen = self._screen_map(raw, placed)
+            if self._screen is not None:
+                # where the preview draws the voxels, so a click on the model can show its slices
+                off, shift = self._screen
+                self.preview_info["slice_map"] = {"offset_zyx": off.tolist(), "shift_xyz": shift.tolist()}
             marks = self._gap_marks()
             if marks:       # for show only: never part of the print files
                 for p in viewer.parts_payload(marks, {})[0]:
@@ -559,17 +631,21 @@ class Session:
 
     def _gap_marks(self, radius_mm=5.0):
         """Small balls where cartilage was joined across a gap ("joins") or a gap was
-        left open ("gaps"), placed where the 3D preview draws that spot. Both are
-        places to check against the slices: a join can hide a real separation, and an
-        open gap can be faint cartilage the rules missed."""
+        left open ("gaps"), and where bone was joined across a gap ("bone_joins"),
+        placed where the 3D preview draws that spot. All are places to check against
+        the slices: a join can hide a real separation, and an open gap can be faint
+        cartilage the rules missed. In the model as found nothing was joined, so the
+        joins show as gaps ("gaps", "bone_gaps")."""
         import trimesh
         if self._screen is None:
             return {}
         off, shift = self._screen
         lo, hi = self.z_range
-        out = {}
-        for name, key in (("joins", "cartilage_joins"), ("gaps", "cartilage_gaps_open")):
-            balls = []
+        fixed = self.model != "found"
+        found = {}
+        for name, key in (("joins" if fixed else "gaps", "cartilage_joins"), ("gaps", "cartilage_gaps_open"),
+                          ("bone_joins" if fixed else "bone_gaps", "bone_joins")):
+            balls = found.setdefault(name, [])
             for g in self.extra.get(key) or []:
                 mid = (np.asarray(g["from_voxel"], float) + np.asarray(g["to_voxel"], float)) / 2
                 if not lo <= mid[0] < hi:
@@ -578,9 +654,7 @@ class Session:
                 ball = trimesh.creation.icosphere(subdivisions=2, radius=radius_mm)
                 ball.apply_translation(mm)
                 balls.append(ball)
-            if balls:
-                out[name] = trimesh.util.concatenate(balls)
-        return out
+        return {name: trimesh.util.concatenate(balls) for name, balls in found.items() if balls}
 
     def _no_preview(self, done):
         """Nothing is left to draw: clear any old model and say so plainly, rather
@@ -719,6 +793,11 @@ class Session:
         after the title and the date and time, so exports never mix or overwrite."""
         def work():
             tlog.private(where, "folder")
+            self.log("Building full-detail print files…")
+            self.progress(0.0, "Making the bone and cartilage surfaces")
+            # all the surfaces first: if this fails, no empty export folder is left behind
+            placed, single = meshlib.print_meshes(*self._masks(), scale=float(scale),
+                                                  progress=lambda t: self.progress(0.5, t))
             out_dir = new_export_folder(where, title)
             tlog.private(out_dir, "folder")
             try:
@@ -726,37 +805,40 @@ class Session:
                                  f"{shutil.disk_usage(out_dir).free / 2**30:.1f} GB")
             except OSError:
                 pass
-            self.log("Building full-detail print files…")
-            placed = meshlib.place_for_printing(self._meshes(coarse=False, share=(0.0, 0.75)), float(scale))
             self.progress(0.8, "Saving the print files")
             report = {"made_with": "ribprint desktop app", "scale": float(scale),
+                      "model": MODELS[self.model],
+                      **({"model_note": AS_FOUND_NOTE + " The joins listed in cartilage_joins and bone_joins "
+                          "are in the model with the fixes only: in this one they are open gaps."}
+                         if self.model == "found" else {}),
                       "slices_kept": list(self.z_range), "settings": asdict(self.settings),
                       "hand_edited_voxels": int((self.edits != NO_EDIT).sum()),
                       **self.extra, "edit_history": list(self.history), "parts": {}}
-            for name, m in placed.items():
-                m.export(os.path.join(out_dir, f"{name}.stl"))
-                report["parts"][name] = meshlib.mesh_report(m)
-                self.log(f"Saved {name}.stl ({report['parts'][name]['triangles']:,} triangles)")
-            if len(placed) > 1:
-                import trimesh
-                trimesh.util.concatenate(list(placed.values())).export(os.path.join(out_dir, "all_parts.stl"))
+            meshlib.save_stls(placed, single, out_dir, report, self.log)
             if threemf.usable(placed):
                 self.progress(0.85, "Saving the 3MF file (separate coloured parts)")
                 report["print_3mf"] = {"file": THREEMF_NAME,
                                        "parts": threemf.save_3mf(placed, os.path.join(out_dir, THREEMF_NAME), title)}
                 self.log(f"Saved {THREEMF_NAME} (bone, cartilage and calcium as separate parts for your slicer)")
-            note = (f"{self.extra.get('discs', 0)} spinal discs and {self.extra.get('calcium_spots', 0)} calcium "
-                    "spot(s) found. Suggested print colours: bone ivory, cartilage and discs translucent "
-                    "yellow, calcium red.")
-            viewer.build_viewer(placed, os.path.join(out_dir, "viewer.html"), title=title, note=note)
+            note = (f"{self.extra.get('discs', 0)} spinal discs and {self.extra.get('calcium_spots', 0)} possible "
+                    "calcium spot(s) found. Suggested print colours: bone ivory, cartilage and discs translucent "
+                    "yellow, calcium red. The colours are print materials: they can't show an injury or healing.")
+            if report["hand_edited_voxels"]:
+                note += " This model includes hand edits (listed in report.json)."
+            if self.model == "found":
+                note = AS_FOUND_NOTE + " " + note
+                self.log("Warning: " + AS_FOUND_NOTE)
+            viewer.build_viewer(placed, os.path.join(out_dir, "viewer.html"), title=title, note=note, single=single)
             with open(os.path.join(out_dir, "report.json"), "w") as f:
                 json.dump(report, f, indent=2, default=float)
             self.last_report = report
             tlog.logger.info("Print files: " + json.dumps(
                 {"files": sorted(os.listdir(out_dir)), "parts": report["parts"]}, default=float))
-            self.note("exported the print files", scale=float(scale))
+            self.note("exported the print files", scale=float(scale), model=self.model)
             self.log(f"Exported to {out_dir}")
-            self.job["result"] = {"folder": out_dir, "files": sorted(os.listdir(out_dir))}
+            self.job["result"] = {"folder": out_dir, "files": sorted(os.listdir(out_dir)), "model": self.model,
+                                  "size_mm": report["assembly_size_mm"], "scale": report["scale"],
+                                  "print_warnings": report["print_warnings"]}
         self._run("exporting", work)
 
     def anonymize(self, out_dir):

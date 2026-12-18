@@ -129,6 +129,23 @@ class Settings:
     contrast_min_ml: float = 5.0      # ...only acted on when at least this much is found
 
 
+# What each automatic fix added, as marked in segment()'s "fixes" volume (uint8, one
+# per voxel). The model "as found" is the model with these taken back out.
+FIX_FILLED = 1        # inside of a bone filled, or a pinhole in its surface sealed (bone)
+FIX_BRIDGED = 2       # bone joined across a gap (bone)
+FIX_JOINED = 3        # cartilage joined across a gap (cartilage)
+FIX_SEALED = 4        # rib end made solid where it meets its cartilage (bone)
+FIX_KIND = 7          # the bits above
+FIX_WAS_CARTILAGE = 8  # set with FIX_BRIDGED where the bridge was painted over found cartilage
+FIX_NAMES = {FIX_FILLED: "filled", FIX_BRIDGED: "bridged", FIX_JOINED: "joined", FIX_SEALED: "sealed"}
+
+
+def fixes_ml(fixes: np.ndarray, spacing) -> dict:
+    """How much each automatic fix added, in ml: {"filled": .., "bridged": .., ...}."""
+    counts = np.bincount((fixes & FIX_KIND).ravel(), minlength=FIX_KIND + 1)
+    vox_ml = float(np.prod(spacing)) / 1000.0
+    return {name: round(float(counts[code]) * vox_ml, 2) for code, name in FIX_NAMES.items()}
+
 FAINT_RING_MM = (5.0, 10.0)   # where to measure the tissue around clear cartilage
 GRID_MM = 1.6                 # coarse copy used to judge where bones sit (quicker than full size)
 SHOULDER_NEAR_MM = 6.0        # bone this close to the lungs is the inside of a rib: keep
@@ -666,10 +683,13 @@ def seal_rib_ends(bone: np.ndarray, cart: np.ndarray, hu_raw: np.ndarray, body: 
 
 def bone_mask(hu_s: np.ndarray, body: np.ndarray, spacing, s: Settings,
               hu_thin: np.ndarray | None = None, hu_raw: np.ndarray | None = None,
-              thin_mm: float = 0.0, limits: tuple | None = None) -> np.ndarray:
+              thin_mm: float = 0.0, limits: tuple | None = None,
+              fixes: np.ndarray | None = None) -> np.ndarray:
     """hu_s: the scan blurred by smooth_mm. hu_thin: a lighter blur (thin_mm, in each
     slice), used for 'maybe bone' (bone_low_hu) and thin walls so walls one pixel thick
-    don't fade away; None skips those steps."""
+    don't fade away; None skips those steps. fixes, if given (uint8, the scan's shape),
+    is marked FIX_FILLED wherever sealing pinholes or filling the inside of a bone
+    added bone."""
     m = (hu_s >= s.bone_hu) & body
     if s.bone_low_hu > 0 and hu_thin is not None:
         # 'maybe bone' voxels count when they join onto clear bone (hysteresis)
@@ -685,6 +705,7 @@ def bone_mask(hu_s: np.ndarray, body: np.ndarray, spacing, s: Settings,
         else:
             m |= thin_walls(hu_thin, m, body, spacing, s, limits=limits)
     m = _remove_small(m, s.min_bone_ml, spacing)
+    found = m.copy() if fixes is not None else None
     if s.bone_close_mm > 0:
         box = _bbox(m, 4, m.shape)
         if box is not None:
@@ -696,7 +717,10 @@ def bone_mask(hu_s: np.ndarray, body: np.ndarray, spacing, s: Settings,
                              front_max_mm=s.front_marrow_max_mm,
                              flat_max_mm=s.disc_max_height_mm if s.find_discs else 0.0,
                              flat_min_hu=s.disc_keep_hu, hu_raw=hu_raw)
-    return m & body
+    m &= body
+    if fixes is not None:
+        fixes[m & ~found] = FIX_FILLED
+    return m
 
 
 def cartilage_mask(hu_s: np.ndarray, body: np.ndarray, bone: np.ndarray, spacing,
@@ -1485,7 +1509,12 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
     on the slices while the rest is still being worked out. It is for show only and
     changes nothing here. The masks are not copies: read them, never change them,
     and hold them only weakly (weakref), or a big scan keeps old masks in memory.
-    Call show() again after any step that makes a new mask, so the view keeps up."""
+    Call show() again after any step that makes a new mask, so the view keeps up.
+
+    Every voxel an automatic fix added (filled bone, bridged bone, joined cartilage,
+    sealed rib ends) is marked in 'fixes' (FIX_* codes, 0 elsewhere), where it is still
+    that tissue at the end. Marking changes nothing in the masks: taking the marked
+    voxels back out gives the model as found, before the fixes, from the same search."""
     from . import repair
     s = s or Settings()
     log = log or (lambda *a: None)
@@ -1512,7 +1541,9 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
     # where the rib cage is, from the lungs: thin rib-end walls and cartilage are only looked for there
     lungs = find_lungs(med, body, spacing)
     limits = rib_cage_limits(med, body, spacing, lungs=lungs)
-    bone = bone_mask(hu_b, body, spacing, s, hu_thin=hu_t, hu_raw=med, thin_mm=blur or 0.0, limits=limits)
+    fixes = np.zeros(hu.shape, np.uint8)
+    bone = bone_mask(hu_b, body, spacing, s, hu_thin=hu_t, hu_raw=med, thin_mm=blur or 0.0, limits=limits,
+                     fixes=fixes)
     del hu_t
     show(bone=bone)
     vox_ml = np.prod(spacing) / 1000.0
@@ -1597,19 +1628,30 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
     repairs = {"bone": [], "cartilage": []}
     step(0.7, "Repairing gaps in bone and cartilage")
     if s.bridge_bone_mm > 0:
+        before = bone
         bone, repairs["bone"] = repair.bridge_gaps(bone, hu_b, spacing, s.bridge_bone_mm, s.bridge_bone_hu)
+        new = bone & ~before
+        fixes[new] = FIX_BRIDGED
+        fixes[new & cart] |= FIX_WAS_CARTILAGE   # a bridge can run through found cartilage
+        del before, new
         show(bone=bone, cartilage=cart)
     gaps_open = []      # gaps that could have been joined but were left open, as asked
     if s.bridge_cart_mm > 0:
         joined, found = repair.bridge_gaps(cart, hu_e, spacing, s.bridge_cart_mm, s.bridge_cart_hu, other=bone)
         if s.join_cart_gaps:
+            before = cart
             cart, repairs["cartilage"] = joined & ~bone, found
+            fixes[cart & ~before] = FIX_JOINED
+            del before
             show(bone=bone, cartilage=cart)
         else:
             gaps_open = found
             log(f"Left {len(found)} short gap(s) in the cartilage open, as asked")
         del joined
+    before = bone
     bone = seal_rib_ends(bone, cart, med, body, spacing, s)
+    fixes[bone & ~before] = FIX_SEALED          # never into cartilage (see seal_rib_ends)
+    del before
     cart &= ~bone
     show(bone=bone, cartilage=cart)
     if s.drop_dye:
@@ -1657,7 +1699,13 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
     warnings = scan_warnings(grain, float(cart.sum() * vox_ml), description)
     for w in warnings:
         log("Warning: " + w)
-    return {"bone": bone, "cartilage": cart, "discs": discs, "calcium": calc, "body": body,
+    # Keep a mark only where the fix's tissue is still there: later steps (dye, discs,
+    # calcium, the height kept) may have taken the voxel, and then the fix is no part
+    # of the model.
+    kind = fixes & FIX_KIND
+    fixes[((kind == FIX_JOINED) & ~cart) | ((kind != FIX_JOINED) & ~bone)] = 0
+    del kind
+    return {"bone": bone, "cartilage": cart, "discs": discs, "calcium": calc, "body": body, "fixes": fixes,
             "repairs": repairs, "cartilage_gaps_open": gaps_open, "loose_cartilage": loose, "left_out": left_out, "warnings": warnings,
             "grain_hu": round(float(grain), 1) if np.isfinite(grain) else None,
             "chest_range": chest_range(lungs, hu.shape[0], spacing)}

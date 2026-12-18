@@ -69,20 +69,22 @@ def convert(scan_path: str, out_dir: str, region: str = "chest",
     if z_range:
         log(f"Keeping slices {z_range[0]}-{z_range[1]} "
             f"({z_range[0]*scan.spacing[0]:.0f}-{z_range[1]*scan.spacing[0]:.0f} mm from bottom)")
-    masks = seg.segment(scan.hu, scan.spacing, settings, z_range, seeds_vox, log=log,
+    del body
+    spacing = scan.spacing
+    masks = seg.segment(scan.hu, spacing, settings, z_range, seeds_vox, log=log,
                         description=scan.description)
+    del scan
+    masks.pop("body", None)
+    fixes_ml = seg.fixes_ml(masks.pop("fixes"), spacing)    # how much the automatic fixes added
 
     n_discs = int(ndi.label(masks["discs"])[1])
     n_calc = int(ndi.label(masks["calcium"])[1])
-    calc_ml = float(masks["calcium"].sum() * np.prod(scan.spacing) / 1000)
-    soft = masks["cartilage"] | masks["discs"]
-    # bone and cartilage are made together so they meet flush at every join
-    parts = meshlib.joined_meshes({"bone": masks["bone"], "cartilage": soft}, scan.spacing, smooth_iters,
-                                  min_piece_ml={"bone": 0.1, "cartilage": 0.03})
-    # calcium spots are tiny: keep every piece, and smooth gently so they keep their shape
-    parts["calcium"] = meshlib.mask_to_mesh(masks["calcium"], scan.spacing, min(smooth_iters, 5),
-                                            min_piece_ml=0.0)
-    placed = meshlib.place_for_printing(parts, scale)
+    calc_ml = float(masks["calcium"].sum() * np.prod(spacing) / 1000)
+    soft = masks.pop("cartilage") | masks.pop("discs")
+    placed, single = meshlib.print_meshes(
+        {"bone": masks.pop("bone"), "cartilage": soft, "calcium": masks.pop("calcium")},
+        spacing, scale, smooth_iters, progress=log)
+    del soft
 
     os.makedirs(out_dir, exist_ok=True)
     report = {
@@ -95,6 +97,10 @@ def convert(scan_path: str, out_dir: str, region: str = "chest",
         # open gap can be faint cartilage the rules missed (voxel numbers are z, y, x)
         "cartilage_joins": masks["repairs"]["cartilage"],
         "cartilage_gaps_open": masks.get("cartilage_gaps_open", []),
+        "bone_joins": masks["repairs"]["bone"],
+        # what the automatic fixes added (filled bone, bone and cartilage joined across gaps,
+        # sealed rib ends), in ml; the desktop app can show where, or leave them out
+        "fixes_ml": fixes_ml,
         "loose_cartilage_to_check": masks["loose_cartilage"],
         "left_out": masks.get("left_out", {}), "warnings": masks.get("warnings", []),
         "slices_kept": list(z_range) if z_range else [0, n],
@@ -102,26 +108,20 @@ def convert(scan_path: str, out_dir: str, region: str = "chest",
     }
     log(f"Spinal discs found: {n_discs} (saved with the cartilage, same material)")
     log(f"Calcium spots found: {n_calc} ({calc_ml:.2f} ml)" + ("  -> calcium.stl" if n_calc else ""))
-    for name, m in placed.items():
-        path = os.path.join(out_dir, f"{name}.stl")
-        m.export(path)
-        report["parts"][name] = {"file": os.path.basename(path), **meshlib.mesh_report(m)}
-        log(f"Saved {name}.stl: {report['parts'][name]}")
-    if len(placed) > 1:
-        import trimesh
-        trimesh.util.concatenate(list(placed.values())).export(os.path.join(out_dir, "all_parts.stl"))
+    meshlib.save_stls(placed, single, out_dir, report, log)
     from . import threemf
     if threemf.usable(placed):
         report["print_3mf"] = {"file": "print_model.3mf",
                                "parts": threemf.save_3mf(placed, os.path.join(out_dir, "print_model.3mf"),
                                                          viewer_title)}
-        log("Saved print_model.3mf: bone, cartilage and calcium as separate parts, one filament each")
+        log("Saved print_model.3mf with " + ", ".join(placed))
     if make_viewer and placed:
         from . import viewer
-        note = (f"{n_discs} spinal discs and {n_calc} calcium spot(s) found. Suggested print colours: "
-                "bone ivory, cartilage and discs translucent yellow, calcium red.")
+        note = (f"{n_discs} spinal discs and {n_calc} possible calcium spot(s) found. Suggested print colours: "
+                "bone ivory, cartilage and discs translucent yellow, calcium red. The colours are print "
+                "materials: they can't show an injury or healing.")
         report["viewer_faces"] = viewer.build_viewer(placed, os.path.join(out_dir, "viewer.html"),
-                                                     title=viewer_title, note=note)
+                                                     title=viewer_title, note=note, single=single)
         log("Saved viewer.html: open it in any browser to turn the model around")
     if masks["loose_cartilage"]:
         log(f"{len(masks['loose_cartilage'])} cartilage piece(s) don't touch bone: worth a look "

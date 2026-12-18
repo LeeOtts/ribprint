@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import re
 import secrets
 import socketserver
 import subprocess
@@ -42,9 +43,16 @@ def settings_path() -> Path:
     return base / "ribprint" / "settings.json"
 
 
+def _bed_size(v):
+    """A printer's build space as the app saves it, width x depth x height in mm, e.g. "256x256x256"."""
+    m = re.fullmatch(r"(\d{1,4}(?:\.\d)?)x(\d{1,4}(?:\.\d)?)x(\d{1,4}(?:\.\d)?)", v)
+    return m if m and all(float(g) > 0 for g in m.groups()) else None
+
+
 SETTINGS_ALLOWED = {"theme": {"auto", "light", "dark"},
                     "update_check": {"on", "off"},       # look for a newer version at start-up
-                    "skip_version": update_check.parse_version}   # "don't remind me about 0.3.21"
+                    "skip_version": update_check.parse_version,   # "don't remind me about 0.3.21"
+                    "printer_bed": _bed_size}            # for the "fits my printer" check
 
 
 def _ok_setting(k, v) -> bool:
@@ -200,10 +208,14 @@ def make_handler(app: App):
                 if u.path == "/api/info":
                     return self._json(S.info())
                 if u.path == "/api/slice":
-                    body = S.slice_bytes(q["axis"][0], int(q["i"][0]), q.get("window", ["soft"])[0])
+                    body = S.slice_bytes(q["axis"][0], int(q["i"][0]), q.get("window", ["soft"])[0],
+                                         fixes=q.get("fixes", ["0"])[0] == "1")
                     return self._send(200, body, "application/octet-stream")
                 if u.path == "/api/preview":
-                    return self._json({"parts": app.preview_parts or [], **S.preview_info})
+                    # current: nothing has changed since it was built (any change drops size_mm),
+                    # so the page can show it as the model. Otherwise it shows it as out of date.
+                    return self._json({"parts": app.preview_parts or [], **S.preview_info,
+                                       "current": "size_mm" in S.preview_info})
                 if u.path == "/api/last_run":
                     return self._json({"unclean": bool(tlog.last_run_unclean())})
                 if u.path == "/api/report":
@@ -251,6 +263,11 @@ def make_handler(app: App):
                     S.find_tissues(data.get("settings", {}))
                     app.preview_parts = None   # the old model no longer matches what's found
                     return self._json({"ok": True})
+                if p == "/api/model":
+                    changed = S.set_model(data["model"])
+                    if changed:
+                        app.preview_parts = None   # the 3D model shown is the other one
+                    return self._json({"changed": changed, "model": S.model})
                 if p == "/api/paint":
                     n = S.paint(data["axis"], data["i"], data["points"], data["radius_mm"],
                                 data["label"], data.get("depth", 1))

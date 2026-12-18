@@ -44,6 +44,8 @@ def check_lasso_and_specks(s, parts):
     lab0 = s.labels().copy()
     lo, hi = s.z_range
     off, shift = s._screen
+    # a click on the 3D model finds its slices with the same map the lasso uses
+    assert s.preview_info["slice_map"] == {"offset_zyx": off.tolist(), "shift_xyz": shift.tolist()}
 
     def drawn_at(mask):          # where the preview draws these voxels, mm
         zyx = np.argwhere(mask).astype(float)
@@ -184,13 +186,18 @@ def test_app_flow():
         assert s.range_by_hand
         got = {}
         s.preview(lambda parts: got.update(parts={p["name"]: p for p in parts})); wait(s)
-        assert set(got["parts"]) - {"joins"} == {"bone", "cartilage", "calcium"}   # + marks where gaps were joined
-        assert ("joins" in got["parts"]) == bool(s.extra["cartilage_joins"])
+        marks = {"joins", "bone_joins"}           # balls where cartilage or bone was joined across a gap
+        assert set(got["parts"]) - marks == {"bone", "cartilage", "calcium"}, set(got["parts"])
+
+        def any_in_range(joins):
+            return any(20 <= (g["from_voxel"][0] + g["to_voxel"][0]) / 2 < 120 for g in joins)
+        assert ("joins" in got["parts"]) == any_in_range(s.extra["cartilage_joins"])
+        assert ("bone_joins" in got["parts"]) == any_in_range(s.extra["bone_joins"])
         # every triangle of the 3D preview knows which bone it belongs to, so a click can delete it
         import base64, gzip
         names = s.preview_info["names"]
         for name, part in got["parts"].items():
-            if name == "joins":
+            if name in marks:
                 assert "ids" not in part           # a mark, not a bone: can't be clicked away
                 continue
             ids = np.frombuffer(gzip.decompress(base64.b64decode(part["ids"])), np.uint32)
@@ -483,6 +490,34 @@ def test_empty_preview_says_so():
     assert "Nothing left to show in 3D" in (s.job["error"] or ""), s.job
     assert got == [[]] and s.preview_info == {}
     assert s._face_pieces({}, {}, object()) is None
+    # exporting nothing fails plainly, before any folder is made
+    with tempfile.TemporaryDirectory() as tmp:
+        s.export(tmp)
+        while s.job["busy"]:
+            time.sleep(0.05)
+        assert "Nothing left to export" in s.job["error"] and "result" not in s.job
+        assert not os.listdir(tmp)
+
+
+def test_slice_shows_edits_without_copying_the_scan():
+    """Showing a slice merges the hand edits of that slice only: building the labels
+    of the whole scan for every slice shown can take hundreds of MB per view."""
+    from ribprint import scan_io
+    from ribprint.app.session import NO_EDIT
+    s = Session()
+    shape = (8, 10, 12)
+    s.scan = scan_io.Scan(np.zeros(shape, np.float32), (2, 1, 0.7), (0, 0, 0))
+    s.auto = np.ones(shape, np.uint8)
+    s.edits = np.full(shape, NO_EDIT, np.uint8)
+    s.edits[2, 3, 4] = 0
+    s.edits[2:5, 3:6, 5:8] = 2
+    expected = s.labels()
+
+    def whole_scan():
+        raise AssertionError("a slice built the labels of the whole scan")
+    s.labels = whole_scan
+    for axis, i, view in (("z", 2, expected[2]), ("y", 3, expected[::-1, 3, :]), ("x", 4, expected[::-1, :, 4])):
+        assert s.slice_bytes(axis, i)[12 + view.size:] == view.tobytes()
 
 
 def test_old_model_not_served_after_opening_another_scan():
@@ -508,7 +543,7 @@ def test_old_model_not_served_after_opening_another_scan():
             call("/api/open", {"folder": tmp})
             wait(app.session)
             r = call("/api/preview")
-            assert r["parts"] == [] and "names" not in r, r
+            assert r["parts"] == [] and "names" not in r and r["current"] is False, r
             app.preview_parts = [{"name": "bone", "data": "old model"}]
             call("/api/find", {"settings": {}})
             assert call("/api/preview")["parts"] == []
@@ -532,19 +567,30 @@ def test_gap_marks_show_but_never_print():
     s.edits = np.full(s.auto.shape, NO_EDIT, np.uint8)
     s.z_range, s.settings = (0, 40), seg.Settings()
     join = {"gap_mm": 6.0, "to": "bone", "from_voxel": [20, 20, 26], "to_voxel": [20, 20, 20]}
-    s.extra = {"cartilage_joins": [join], "cartilage_gaps_open": [dict(join, from_voxel=[20, 20, 49])]}
+    bone_join = {"gap_mm": 4.0, "to": "bone", "from_voxel": [20, 20, 5], "to_voxel": [20, 26, 5]}
+    s.extra = {"cartilage_joins": [join], "cartilage_gaps_open": [dict(join, from_voxel=[20, 20, 49])],
+               "bone_joins": [bone_join]}
     got = []
     s.preview(got.append)
     wait(s)
     parts = {p["name"]: p for p in got[0]}
-    assert set(parts) == {"bone", "cartilage", "joins", "gaps"}, set(parts)
-    assert "ids" not in parts["joins"]                 # a mark can't be clicked away as a bone
+    assert set(parts) == {"bone", "cartilage", "joins", "gaps", "bone_joins"}, set(parts)
+    assert "ids" not in parts["joins"] and "ids" not in parts["bone_joins"]   # marks can't be clicked away
+    # in the model as found nothing was joined: the same spots show as gaps
+    s.model = "found"
+    got = []
+    s.preview(got.append)
+    wait(s)
+    assert {p["name"] for p in got[0]} == {"bone", "cartilage", "gaps", "bone_gaps"}
+    s.model = "fixed"
+    s.preview(got.append)
+    wait(s)
     off, shift = s._screen
     mid = ((np.array([20, 20, 23.0]) - off) * 1.0)[::-1] + shift
     marks = s._gap_marks()
     assert np.abs(marks["joins"].bounds.mean(0) - mid).max() < 0.5      # drawn at the gap
     with tempfile.TemporaryDirectory() as tmp:
-        s.export(tmp, "marks test")
+        s.export(tmp, "marks test", scale=0.5)
         wait(s)
         out = s.job["result"]["folder"]
         files = os.listdir(out)
@@ -554,6 +600,126 @@ def test_gap_marks_show_but_never_print():
         assert b"check here" not in model and b"joined across" not in model.lower()
         rep = json.load(open(os.path.join(out, "report.json")))
         assert rep["cartilage_joins"] == [join] and len(rep["cartilage_gaps_open"]) == 1
+        # the print size, at the scale chosen, as the preview showed it at life size
+        size = np.array(rep["assembly_size_mm"])
+        assert np.allclose(size * 2, s.preview_info["size_mm"])
+        assert np.allclose(size, [22.5, 10, 10], atol=0.6), size
+        assert s.job["result"]["size_mm"] == rep["assembly_size_mm"]
+        # the one-colour file is the outside of the model: no doubled walls inside it, and
+        # the real gap between the bone and the cartilage stays open
+        import trimesh
+        one = trimesh.load(os.path.join(out, "all_parts.stl"))
+        assert one.is_watertight and one.body_count == 2
+        assert "2 separate surfaces" in s.job["result"]["print_warnings"][0]
+    # the preview knows when the model has changed since it was built, so the page shows it
+    # as out of date (and drops its print size) instead of showing it as the model
+    assert "size_mm" in s.preview_info
+    s.set_range(0, 40)
+    assert "size_mm" not in s.preview_info
+    s.preview(got.append)
+    wait(s)
+    assert "size_mm" in s.preview_info
+    # ...also when the change comes while the preview is being built (say the height sliders moved)
+    from ribprint.app import session as session_module
+    real = session_module.meshlib.tissue_meshes
+
+    def changed_midway(*a, **k):
+        s.set_range(0, 39)
+        return real(*a, **k)
+    session_module.meshlib.tissue_meshes = changed_midway
+    try:
+        s.preview(got.append)
+        wait(s)
+    finally:
+        session_module.meshlib.tissue_meshes = real
+    assert not s.job["error"] and "names" in s.preview_info and "size_mm" not in s.preview_info
+
+
+def test_one_search_two_models():
+    """One search gives both models: with the automatic fixes (the default, best for
+    printing) and as found, with everything a fix added taken back out. Switching needs
+    no new search, keeps hand edits on top, and comes back to exactly the same model.
+    Showing the fixes on the slices is for show only, and the print files and report
+    say plainly which model they are."""
+    import trimesh
+    from ribprint import scan_io
+    from ribprint.app.session import NO_EDIT, FIX_SHOWN, MODELS, Busy
+    vol = R.build(seed=1, noise_sd=18, shoulders=True)     # has all four kinds of fix
+    s = Session()
+    s.scan = scan_io.Scan(hu=vol, spacing=(R.SZ, R.SY, R.SX), origin=(0, 0, 0))
+    s.edits = np.full(vol.shape, NO_EDIT, np.uint8)
+    s.z_range = (0, vol.shape[0])
+    s.find_tissues({}); wait(s)
+    assert s.model == "fixed" and s.auto is s.auto_fixed and s.info()["model"] == "fixed"
+    fixed = s.labels().copy()
+    kind = s.fixes & seg.FIX_KIND
+    was_cart = (s.fixes & seg.FIX_WAS_CARTILAGE) != 0
+    # every mark sits on the tissue its fix added, in the model with the fixes
+    assert (fixed[np.isin(kind, (seg.FIX_FILLED, seg.FIX_BRIDGED, seg.FIX_SEALED))] == 1).all()
+    assert (fixed[kind == seg.FIX_JOINED] == 2).all()
+    assert (kind[was_cart] == seg.FIX_BRIDGED).all()
+    ml = s.extra["fixes_ml"]
+    assert ml["filled"] > 5 and ml["sealed"] > 1 and ml["bridged"] > 0 and ml["joined"] > 0, ml
+    assert len(s.extra["bone_joins"]) == s.extra["gaps_repaired"]["bone"] > 0
+
+    # paint cartilage by hand where a fix filled bone: it stays on top of either model
+    z, y, x = (int(v) for v in np.argwhere(kind == seg.FIX_FILLED)[len(np.argwhere(kind == seg.FIX_FILLED)) // 2])
+    assert s.paint("z", z, [[x, y]], 2.0, 2) > 0
+    edited = s.edits != NO_EDIT
+    with_edit = s.labels().copy()
+    before = s.auto_fixed.copy()
+
+    s.job["busy"] = True                          # never switched in the middle of a step
+    try:
+        s.set_model("found")
+        raise AssertionError("switched while busy")
+    except Busy:
+        pass
+    s.job["busy"] = False
+    assert s.set_model("found") and s.model == "found" and not s.set_model("found")
+    assert s.history[-1]["action"] == "chose the model " + MODELS["found"]
+    found = s.labels().copy()
+    assert (s.auto_fixed == before).all()        # the model with the fixes is kept as it was
+    gone = (kind != 0) & ~edited
+    assert (found[gone & ~was_cart] == 0).all() and (found[gone & was_cart] == 2).all()
+    assert (found[~gone] == with_edit[~gone]).all()     # everything else, hand edits too, is unchanged
+    assert (found[edited] == 2).all()
+    assert (found == 1).sum() < (with_edit == 1).sum()
+
+    # "show automatic fixes" on the slices is for show only, in either model
+    for axis, k in (("z", (1, 2)), ("y", (0, 2)), ("x", (0, 1))):
+        i = int(np.argmax((kind != 0).sum(axis=k)))
+        plain = s.slice_bytes(axis, i)
+        shown = s.slice_bytes(axis, i, fixes=True)
+        w, h = int.from_bytes(plain[0:2], "little"), int.from_bytes(plain[2:4], "little")
+        assert plain[:12 + w * h] == shown[:12 + w * h]          # the same header and grey picture
+        a = np.frombuffer(plain, np.uint8, w * h, 12 + w * h)
+        b = np.frombuffer(shown, np.uint8, w * h, 12 + w * h)
+        assert (b > FIX_SHOWN).any() and ((a == b) | (b > FIX_SHOWN)).all(), axis
+        assert set(np.unique(b[b > FIX_SHOWN]).tolist()) <= {FIX_SHOWN + c for c in seg.FIX_NAMES}
+    assert (s.labels() == found).all() and (s.auto_fixed == before).all()
+
+    # back to the model with the fixes: exactly as it was
+    assert s.set_model("fixed")
+    assert (s.labels() == with_edit).all()
+
+    # the print files and the report say which model they are
+    with tempfile.TemporaryDirectory() as tmp:
+        s.export(tmp, "with fixes"); wait(s)
+        a = s.job["result"]["folder"]
+        assert s.set_model("found")
+        s.export(tmp, "as found"); wait(s)
+        b = s.job["result"]["folder"]
+        assert s.job["result"]["model"] == "found"
+        ra, rb = (json.load(open(os.path.join(d, "report.json"))) for d in (a, b))
+        assert ra["model"] == MODELS["fixed"] and "model_note" not in ra
+        assert rb["model"] == MODELS["found"] and "not from an injury" in rb["model_note"]
+        assert ra["fixes_ml"] == rb["fixes_ml"] == ml
+        assert "not from an injury" in open(os.path.join(b, "viewer.html"), encoding="utf-8").read()
+        assert "not from an injury" not in open(os.path.join(a, "viewer.html"), encoding="utf-8").read()
+        va = trimesh.load(os.path.join(a, "bone.stl")).volume
+        vb = trimesh.load(os.path.join(b, "bone.stl")).volume
+        assert vb < va, (va, vb)
 
 
 def test_time_estimate_grows_with_scan_size():
@@ -709,6 +875,12 @@ def test_troubleshooting_log_keeps_patient_details_out():
                 assert want in log, want
             assert not rep["too_long_to_paste"], len(rep["text"])
         finally:
+            # Windows can't remove the temporary folder while a log file is open
+            tlog.closed_normally()
+            for handler in list(tlog.logger.handlers):
+                if getattr(handler, "baseFilename", None) == os.path.join(logs, tlog.LOG_NAME):
+                    tlog.logger.removeHandler(handler)
+                    handler.close()
             for k, v in old_env.items():
                 if v is None:
                     os.environ.pop(k, None)
@@ -768,9 +940,11 @@ if __name__ == "__main__":
     test_time_estimate_grows_with_scan_size()
     test_picks_soft_tissue_series()
     test_list_series_skips_unreadable_header()
+    test_slice_shows_edits_without_copying_the_scan()
     test_empty_preview_says_so()
     test_old_model_not_served_after_opening_another_scan()
     test_gap_marks_show_but_never_print()
+    test_one_search_two_models()
     test_delete_never_takes_found_tissue_through_paint()
     test_app_flow()
     test_open_nrrd_file()
