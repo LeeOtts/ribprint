@@ -703,6 +703,33 @@ def test_switching_back_shows_the_kept_3d_model():
         pc = s.ensure_pieces()
         assert (pc.ids == ids).all() and pc.names == names
         assert call("/api/undo", {})["undone"]
+        # a bone deleted (and brought back) with a click is only hidden on the preview, so
+        # it still shows the model: switching away and back keeps it, with that bone hidden
+        assert call("/api/preview")["current"]
+        before = s.labels().copy()
+        cart = next(i for i in range(1, len(names)) if names[i] == "cartilage")
+        assert call("/api/delete_piece", {"piece": rib, "gen": again["gen"], "force": True})["deleted"]
+        r = call("/api/preview")
+        assert r["current"] and r["hidden"] == [rib] and "size_mm" not in r
+        assert not call("/api/model", {"model": "found"})["kept"]       # changed since it was built
+        build()
+        r = call("/api/model", {"model": "fixed"})
+        assert r["kept"], r
+        again = call("/api/preview")
+        assert again["current"] and again["hidden"] == [rib] and again["parts"] == fixed["parts"]
+        assert "size_mm" not in again           # from before the delete: the export gives it
+        # the next click still takes the piece it points at, by the numbers it was drawn with
+        r = call("/api/delete_piece", {"piece": cart, "gen": again["gen"], "force": True})
+        assert r.get("deleted") == int((ids == cart).sum()) > 0, r
+        assert call("/api/preview")["hidden"] == [rib, cart]
+        assert call("/api/undo", {})["undone"] and call("/api/preview")["hidden"] == [rib]
+        assert call("/api/undo", {})["undone"]
+        r = call("/api/preview")
+        assert r["current"] and r["hidden"] == [] and (s.labels() == before).all()
+        # any other edit: out of date
+        call("/api/paint", {"axis": "z", "i": 20, "points": [[22, 20]], "radius_mm": 2.0, "label": 2, "depth": 1})
+        assert not call("/api/preview")["current"]
+        assert call("/api/undo", {})["undone"] and not call("/api/preview")["current"]
         # after an edit or a height change, no kept preview is shown: it is built again
         for change in (lambda: call("/api/paint", {"axis": "z", "i": 20, "points": [[22, 20]], "radius_mm": 2.0,
                                                     "label": 2, "depth": 1}),

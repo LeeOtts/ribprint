@@ -212,10 +212,11 @@ def make_handler(app: App):
                                          fixes=q.get("fixes", ["0"])[0] == "1")
                     return self._send(200, body, "application/octet-stream")
                 if u.path == "/api/preview":
-                    # current: nothing has changed since it was built (any change drops size_mm),
+                    # current: nothing has changed since it was built but click deletes it hides,
                     # so the page can show it as the model. Otherwise it shows it as out of date.
+                    # hidden: bones deleted with a click on it since, which the page hides
                     return self._json({"parts": app.preview_parts or [], **S.preview_info,
-                                       "current": "size_mm" in S.preview_info})
+                                       "current": S.preview_current(), "hidden": S.preview_hidden()})
                 if u.path == "/api/last_run":
                     return self._json({"unclean": bool(tlog.last_run_unclean())})
                 if u.path == "/api/report":

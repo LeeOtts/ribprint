@@ -603,6 +603,8 @@ async function show3d(r, keepCamera) {
     $("#c3d").addEventListener("pointerleave", () => { viewer3d.highlight(0); enable(); });
   }
   await viewer3d.setParts(r.parts, keepCamera); had3d = true;
+  // bones deleted with a click on this model since it was built (it is kept when switching models)
+  if (r.hidden && r.hidden.length) viewer3d.setHidden(r.hidden);
   printSize = r.size_mm ? { mm: r.size_mm, preview: true } : null;
   const marks = viewer3d.parts.filter(p => MARK_NAMES.includes(p.name));
   $("#btnMarks").hidden = !marks.length;

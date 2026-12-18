@@ -82,6 +82,9 @@ class Session:
         self.preview_info = {}    # piece names and sizes for the 3D preview's clicks
         self.model_version = 0    # goes up whenever the model changes: a 3D preview built before is out of date
         self._kept_previews = {}  # model -> its up-to-date 3D preview, kept when switching away (see set_model)
+        # bones deleted with a click on the up-to-date 3D preview, which hides them: that
+        # preview still shows the model as it now is (see preview_current)
+        self._preview_hides = None   # {"version": model_version it holds for, "pieces": [ids]}
         self.chest = None         # (first, last+1) slice of the rib cage, from the automatic step
         self.last_undone_piece = 0
         self._screen = None       # where the 3D preview draws the voxels (for the lasso)
@@ -257,6 +260,7 @@ class Session:
                 self._screen = None
                 self.preview_info = {}
                 self._kept_previews = {}
+                self._preview_hides = None
                 self.edits = np.full(scan.hu.shape, NO_EDIT, np.uint8)
                 self.undo_stack = []
                 self._pieces_changed()
@@ -401,9 +405,14 @@ class Session:
                 raise ValueError("Find bone and cartilage first")
             if model == self.model:
                 return {"changed": False, "parts": None}
-            if shown and "size_mm" in self.preview_info and self.preview_info.get("model") == self.model:
+            if shown and self.preview_current() and self.preview_info.get("model") == self.model:
+                hides = self._hides()
+                # after click deletes, the split they were numbered by is kept too: worked out
+                # again now, without those bones, its numbers could differ from the preview's
                 self._kept_previews[self.model] = {"version": self.model_version, "parts": shown,
-                                                   "info": dict(self.preview_info), "screen": self._screen}
+                                                   "info": dict(self.preview_info), "screen": self._screen,
+                                                   "hides": hides, "pieces": self.pieces if hides is not None else None}
+            self._preview_hides = None   # they were on the preview of the model left behind
             self.model = model
             self.auto = self._model_labels()
             # the split into bones is the new model's (worked out again when needed), and
@@ -419,6 +428,13 @@ class Session:
                 self.preview_info = dict(kept["info"], gen=self.pieces_gen)
                 self._screen = kept["screen"]
                 parts = kept["parts"]
+                if kept["hides"] is not None:
+                    # bones were deleted on it with a click: it is shown again with them
+                    # hidden, numbered by the split it was built with. Its size was from
+                    # before those deletes, so it is left out (the export gives it).
+                    self.preview_info.pop("size_mm", None)
+                    self.pieces = kept["pieces"]
+                    self._preview_hides = {"version": self.model_version, "pieces": list(kept["hides"])}
             self._kept_previews = {m: k for m, k in self._kept_previews.items()
                                    if k["version"] == self.model_version}
             self.note("chose the model " + MODELS[model] + (" (3D model kept from before)" if parts else ""))
@@ -486,6 +502,21 @@ class Session:
                       view=VIEW_NAMES.get(axis, axis), slice=int(i), brush_mm=float(radius_mm),
                       depth=int(depth), voxels=int(idx.size), change=self._change(idx, before))
         return int(idx.size)
+
+    def preview_current(self):
+        """The 3D preview shows the model as it now is: nothing has changed since it was
+        built, or only bones deleted with a click on it, which it hides."""
+        return "size_mm" in self.preview_info or self._hides() is not None
+
+    def _hides(self):
+        h = self._preview_hides
+        ok = (h is not None and h["version"] == self.model_version
+              and self.preview_info.get("gen") == self.pieces_gen and self.preview_info.get("model") == self.model)
+        return list(h["pieces"]) if ok else None
+
+    def preview_hidden(self):
+        """Pieces deleted with a click on the up-to-date 3D preview: the page hides them."""
+        return self._hides() or []
 
     def _pieces_changed(self):
         self.pieces = None
@@ -587,7 +618,13 @@ class Session:
             flat = self.edits.reshape(-1)
             before = self._effective(idx)
             self.undo_stack.append((idx, flat[idx].copy(), {"piece": pid}))
+            # on an up-to-date preview numbered by this split, the page just hides the piece,
+            # and that preview still shows the model (so switching models can keep it)
+            hides = (self._hides() or []) if self.preview_current() and \
+                self.preview_info.get("gen") == self.pieces_gen else None
             self._preview_outdated()
+            self._preview_hides = None if hides is None else \
+                {"version": self.model_version, "pieces": hides + [pid]}
             del self.undo_stack[:-UNDO_LIMIT]
             flat[idx] = 0
             self.note(f"deleted a piece of {name}" if name != "spine" else "deleted the spine",
@@ -603,7 +640,12 @@ class Session:
             idx, prev, meta = self.undo_stack.pop()
             before = self._effective(idx) if self.auto is not None else None
             self.edits.reshape(-1)[idx] = prev
+            hides = self._hides()
             self._preview_outdated()
+            if hides is not None and int(meta.get("piece", 0)) in hides and not meta.get("resplit"):
+                # a bone deleted on the preview comes back: the page shows it again
+                hides.remove(int(meta["piece"]))
+                self._preview_hides = {"version": self.model_version, "pieces": hides}
             if meta.get("resplit"):
                 self._pieces_changed()
             self.last_undone_piece = int(meta.get("piece", 0))
@@ -667,6 +709,7 @@ class Session:
             face_ids = self._face_pieces(raw, placed, pc)
             parts, _ = viewer.parts_payload(placed, {"bone": 150_000, "cartilage": 60_000, "calcium": None},
                                             face_ids=face_ids)
+            self._preview_hides = None       # this preview is built without the deleted bones
             self.preview_info = {"gen": gen, "names": pc.names if pc else [],
                                  "ml": [round(float(v), 2) for v in pc.ml] if pc else [], "model": self.model}
             if self.model_version == version:
