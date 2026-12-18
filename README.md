@@ -160,8 +160,9 @@ added (purple: filled, teal: sealed rib end, green: joined across a gap). To see
 model without them, pick **As found, before the fixes** in step 4, then preview or
 export it as usual. Switching needs no new search, and your hand edits stay on top of
 either model. Each model's 3D view is kept, so switching back to one you have already
-seen is instant; after an edit or a height change it is built again, so it never shows
-an old model. `report.json` says which model was exported and how much each fix added
+seen is instant, also after deleting bones with a click (they stay hidden). After
+painting, a lasso or a height change it is built again, so it never shows an old model.
+Deleting a bone in the model as found also deletes what the fixes had added to it. `report.json` says which model was exported and how much each fix added
 (`fixes_ml`, in ml). Hollow bones, open rib ends and gaps in the model as found often
 come from the scan itself (faint bone or cartilage, noise), not from an injury, so
 compare it with the slices before reading anything into it.
