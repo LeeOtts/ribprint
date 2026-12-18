@@ -722,6 +722,37 @@ def test_switching_back_shows_the_kept_3d_model():
         httpd.shutdown()
 
 
+def test_delete_in_the_model_as_found_takes_its_hidden_fixes():
+    """A bone deleted (or lassoed) in the model as found stays deleted in the model with the
+    fixes: its filled inside, hidden in the model as found, goes with it instead of coming
+    back as loose bits. Other bones keep their fixes."""
+    from ribprint import scan_io
+    from ribprint.app.session import NO_EDIT
+    s = Session()
+    shape = (40, 40, 60)
+    s.scan = scan_io.Scan(hu=np.zeros(shape, np.float32), spacing=(1.0, 1.0, 1.0), origin=(0, 0, 0))
+    lab = np.zeros(shape, np.uint8)
+    lab[10:30, 10:30, 5:20] = 1                       # a bone...
+    lab[10:30, 10:30, 35:50] = 1                      # ...and another one
+    fixes = np.zeros(shape, np.uint8)
+    fixes[13:27, 13:27, 8:17] = seg.FIX_FILLED        # both have a filled inside
+    fixes[13:27, 13:27, 38:47] = seg.FIX_FILLED
+    s.auto_fixed, s.fixes = lab, fixes
+    s.auto = s._model_labels()
+    s.edits = np.full(shape, NO_EDIT, np.uint8)
+    s.z_range, s.settings, s.extra = (0, 40), seg.Settings(), {}
+    assert s.set_model("found")["changed"]
+    pc = s.ensure_pieces()
+    first = pc.at(10, 10, 5)
+    r = s.delete_piece(first, s.pieces_gen, force=True)
+    assert r["deleted"] == 20 * 20 * 15, r            # the shell and its hidden inside
+    assert s.set_model("fixed")["changed"]
+    now = s.labels()
+    assert not now[:, :, :25].any()                   # nothing comes back in the model with the fixes
+    assert (now[:, :, 30:] == lab[:, :, 30:]).all()   # the other bone keeps its filled inside
+    assert s.undo() and (s.labels() == lab).all()
+
+
 def test_one_search_two_models():
     """One search gives both models: with the automatic fixes (the default, best for
     printing) and as found, with everything a fix added taken back out. Switching needs
@@ -1033,6 +1064,7 @@ if __name__ == "__main__":
     test_gap_marks_show_but_never_print()
     test_one_search_two_models()
     test_switching_back_shows_the_kept_3d_model()
+    test_delete_in_the_model_as_found_takes_its_hidden_fixes()
     test_delete_never_takes_found_tissue_through_paint()
     test_app_flow()
     test_open_nrrd_file()

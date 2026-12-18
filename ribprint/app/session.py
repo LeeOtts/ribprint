@@ -532,6 +532,31 @@ class Session:
         return self.delete_piece(pid, self.pieces_gen, force,
                                  via=f"a click on the {VIEW_NAMES.get(axis, axis)} slice {int(i)}")
 
+    def _with_hidden_fixes(self, idx):
+        """In the model as found, what the automatic fixes add to a deleted piece (its
+        filled inside, a sealed end, a join from it) is hidden, not gone: delete it
+        with the piece, or switching to the model with the fixes brings it back as
+        loose bits. Those are the fix voxels, not edited by hand, touching the piece."""
+        if self.model != "found" or self.fixes is None or idx.size == 0:
+            return idx
+        shape = self.scan.hu.shape
+        zyx = np.unravel_index(idx, shape)
+        pad = 12                       # joins and sealed ends reach a few mm past the piece
+        box = tuple(slice(max(0, int(c.min()) - pad), min(n, int(c.max()) + pad + 1)) for c, n in zip(zyx, shape))
+        hidden = ((self.fixes[box] & seg.FIX_KIND) != 0) & (self.edits[box] == NO_EDIT)
+        if not hidden.any():
+            return idx
+        piece = np.zeros(hidden.shape, bool)
+        piece[tuple(c - b.start for c, b in zip(zyx, box))] = True
+        comp, _ = ndi.label(hidden)
+        touch = np.unique(comp[ndi.binary_dilation(piece) & hidden])
+        add = np.isin(comp, touch[touch > 0]) & ~piece
+        if not add.any():
+            return idx
+        z, y, x = np.nonzero(add)
+        more = np.ravel_multi_index((z + box[0].start, y + box[1].start, x + box[2].start), shape)
+        return np.union1d(idx, more)
+
     def delete_piece(self, pid, gen=None, force=False, via="a click on the 3D model"):
         """Delete piece number pid (as given out with the 3D preview or by a click
         on a slice). gen must match, or the numbers are out of date."""
@@ -558,6 +583,7 @@ class Session:
             idx = idx[lab[idx] != 0]
             if idx.size == 0:
                 return {"deleted": 0, "message": "That piece is already deleted"}
+            idx = self._with_hidden_fixes(idx)
             flat = self.edits.reshape(-1)
             before = self._effective(idx)
             self.undo_stack.append((idx, flat[idx].copy(), {"piece": pid}))
@@ -770,6 +796,11 @@ class Session:
             want = [int(v) for v in labels if int(v) in NAMES and int(v) != 0]
             lo, hi = self.z_range
             sub = np.isin(lab[lo:hi], want)
+            if self.model == "found" and self.fixes is not None:
+                # what the fixes add there is hidden in this model, not gone: take it too, or
+                # the model with the fixes would bring it back as loose bits
+                sub |= (np.isin(self.auto_fixed[lo:hi], want) & ((self.fixes[lo:hi] & seg.FIX_KIND) != 0)
+                        & (self.edits[lo:hi] == NO_EDIT))
             idx = np.flatnonzero(sub) + lo * lab.shape[1] * lab.shape[2]
             del sub
             if idx.size:
