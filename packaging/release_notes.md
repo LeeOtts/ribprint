@@ -1,4 +1,8 @@
-### New in this version (since 0.3.24)
+### New in this version (since 0.3.25)
+
+**Changed: American spelling and wording throughout.** The app, the 3D viewer, the README and these notes now say color, gray, center and millimeters, and checkboxes are "checked" or "unchecked". The print service page is described as printing your model and shipping it to you. Nothing about the model or the print files changes, and report.json keeps the same field names.
+
+### Earlier changes (0.3.25)
 
 **Fixed: bones could be hollow inside the model with the fixes.** Where the marrow inside a rib or a vertebra is dark and fatty (common in older adults), the fixes left it empty, sealed inside the bone. You couldn't see it, but it made the print hollow there, counted as dozens of extra "separate surfaces" in the print warning and made the reported volume too big. Those sealed hollows are now filled at the end of the search, as part of **filled bone insides** (purple under **show automatic fixes**, on its slider, and taken back out in the model as found). Only hollows sealed in by bone on every side are filled. Anything that reaches the outside, even through one corner (the spinal canal, a gap between bones, a hole through a bone), anything next to cartilage, a disc, calcium or metal (a rib end meeting its cartilage), anything holding air, anything flat and dark like a disc walled in by bone, and anything bigger than 60 ml stays open. On a 0.8 mm test scan the one-color file went from 92 separate surfaces to 4 pieces and 16 small hollows. Nothing changes on the outside of the model: these hollows can't be seen from outside.
 
