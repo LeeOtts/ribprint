@@ -87,7 +87,7 @@ def test_files_and_privacy():
         assert rep["warnings"] == [] and "shoulders_ml" in rep["left_out"]
         assert rep["print_3mf"]["parts"] == ["bone", "spine", "cartilage", "calcium"]
         assert os.path.exists(os.path.join(out, "spine.stl")) and isinstance(rep["vertebra_joints"], list)
-        # the one-colour file is one closed outside surface, the size the report says
+        # the one-color file is one closed outside surface, the size the report says
         assert rep["single_colour"]["watertight"]
         assert all("not watertight" not in w for w in rep["print_warnings"])
         one = trimesh.load(os.path.join(out, "all_parts.stl"))

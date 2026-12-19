@@ -32,7 +32,7 @@ from .. import pieces as pieceslib, scan_io, segment as seg, threemf, tlog, view
 NAMES = {0: "nothing", 1: "bone", 2: "cartilage", 3: "disc", 4: "calcium", 5: "metal"}
 VIEW_NAMES = {"z": "top-down", "y": "front", "x": "side"}
 NO_EDIT = 255
-THREEMF_NAME = "print_model.3mf"   # one file, bone / cartilage / calcium / metal as separate coloured parts
+THREEMF_NAME = "print_model.3mf"   # one file, bone / cartilage / calcium / metal as separate colored parts
 # the two models one search gives (see set_model)
 MODELS = {"fixed": "with the automatic fixes", "found": "as found, before the automatic fixes"}
 # the kinds of automatic fix that can each be turned down (see set_fix_keep), as named in seg.FIX_NAMES
@@ -58,7 +58,7 @@ BIG_PIECE_ML = {"spine": 0.0, "vertebra": 60.0, "bone": 60.0, "cartilage": 40.0,
 # cores or a graphics card don't speed it up; older or busy laptops take up to about
 # twice as long. Shown in the app so a long step isn't mistaken for a frozen one.
 SECONDS_PER_MVOX = {"finding tissues": (2.0, 5.5), "building the 3D preview": (0.15, 0.6),
-                    "exporting": (0.6, 2.4)}    # with the one-colour all_parts.stl made as its own surface
+                    "exporting": (0.6, 2.4)}    # with the one-color all_parts.stl made as its own surface
 
 
 class Busy(Exception):
@@ -1118,12 +1118,12 @@ class Session:
                       **self.extra, "edit_history": list(self.history), "parts": {}}
             meshlib.save_stls(placed, single, out_dir, report, self.log)
             if threemf.usable(placed):
-                self.progress(0.85, "Saving the 3MF file (separate coloured parts)")
+                self.progress(0.85, "Saving the 3MF file (separate colored parts)")
                 report["print_3mf"] = {"file": THREEMF_NAME,
                                        "parts": threemf.save_3mf(placed, os.path.join(out_dir, THREEMF_NAME), title)}
                 self.log(f"Saved {THREEMF_NAME} ({', '.join(report['print_3mf']['parts'])} as separate parts "
                          "for your slicer)")
-            note = viewer.colours_note(self.extra.get('discs', 0), self.extra.get('calcium_spots', 0),
+            note = viewer.colors_note(self.extra.get('discs', 0), self.extra.get('calcium_spots', 0),
                                        "metal" in placed)
             if "metal" in placed:
                 report["metal_note"] = seg.METAL_NOTE

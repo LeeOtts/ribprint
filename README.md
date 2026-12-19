@@ -73,32 +73,32 @@ share it: everything posted on GitHub is public.
 
 Run it on a scan (a DICOM folder, or one `.nrrd`, `.nii.gz` or `.mha` file) and it writes:
 
-| File | What's in it | Suggested print colour |
+| File | What's in it | Suggested print color |
 |---|---|---|
-| `print_model.3mf` | **everything in one file, as separate parts** (bone, spine, cartilage and discs, calcium, and metal if any), lined up in place and already named and coloured, so your slicer can give each part its own filament. The easiest file for a colour print. | one filament per part |
+| `print_model.3mf` | **everything in one file, as separate parts** (bone, spine, cartilage and discs, calcium, and metal if any), lined up in place and already named and colored, so your slicer can give each part its own filament. The easiest file for a color print. | one filament per part |
 | `bone.stl` | ribs, breastbone and any other bone | ivory PLA |
 | `spine.stl` | the spine: the vertebrae with their arches and processes | ivory PLA |
 | `cartilage.stl` | costal cartilage **and** spinal discs (same material) | translucent yellow PLA |
 | `calcium.stl` | possible calcium buildup: spots inside cartilage or discs as bright as calcium | red PLA |
 | `metal.stl` | metal implants, only when the scan has any: screws, plates, rods, wires, clips | grey or silver PLA |
-| `all_parts.stl` | everything merged into one closed surface, for a one-colour print | |
+| `all_parts.stl` | everything merged into one closed surface, for a one-color print | |
 | `viewer.html` | one-file 3D viewer to share: turn, zoom, hide parts, download the 3MF or STLs (slightly simplified copies; the files above have full detail) | |
 | `report.json` | what was found and fixed, and places worth checking by hand | |
 
 All parts are life size, in millimetres, and lined up with each other, so a
-multi-colour print lines up in the slicer. Bones you deleted in the app are left out
+multi-color print lines up in the slicer. Bones you deleted in the app are left out
 of every file. After an export the app says if a file isn't watertight, or if
 `all_parts.stl` has separate pieces or hollows sealed inside a bone, so you know what
 to look for in the slicer preview. `report.json` lists the same for each file
 (`pieces`, `hollows`, and a `volume_ml` with the hollows taken away), with the print's
 size.
 
-### Printing in colour with the 3MF
+### Printing in color with the 3MF
 
 Open `print_model.3mf` in your slicer. It comes in as **one model made of four parts**:
 **Bone**, **Spine**, **Cartilage and discs** and **Calcium buildup**, already in the right
 place, plus a fifth, **Metal**, when the scan has metal implants in it. The spine is its
-own part so you can hide it, print it alone or give it another colour; it meets the ribs
+own part so you can hide it, print it alone or give it another color; it meets the ribs
 flush, so together they print just as one bone part would.
 The file suggests a filament for each part: 1 = bone and spine (ivory), 2 = cartilage and discs
 (translucent yellow), 3 = calcium (red), 4 = metal (grey). OrcaSlicer, PrusaSlicer and Cura use these.
@@ -119,12 +119,12 @@ Bambu Studio starts every part on filament 1, so there you pick them yourself (b
   extruders 1, 2, 3 and 4.
 - **Cura**: open the file. The parts come in as one group, each already set to its
   extruder. A part whose extruder your printer doesn't have (for example metal, 4, on a
-  two-nozzle printer) goes to extruder 1, so check the colours before you slice.
+  two-nozzle printer) goes to extruder 1, so check the colors before you slice.
 
 If the model is bigger than your bed, scale the whole model (all its parts together),
 not one part, so the parts stay lined up.
 
-A printer with a single nozzle and no colour changer can still print it in one colour,
+A printer with a single nozzle and no color changer can still print it in one color,
 or print the bone and the cartilage separately from the STLs.
 
 Checked in Bambu Studio 2.9, OrcaSlicer 2.5, PrusaSlicer 2.7 and UltiMaker Cura 5.14
@@ -134,7 +134,7 @@ Checked in Bambu Studio 2.9, OrcaSlicer 2.5, PrusaSlicer 2.7 and UltiMaker Cura 
 
 ribprint is free and always runs on your own computer. If you don't have a 3D printer,
 you can send your `print_model.3mf` (and, if you like, `report.json`) to [Lotsof3D](https://lotsof3d.com/ribprint) to have
-it printed in several colours and shipped to you. After an export, the app shows a
+it printed in several colors and shipped to you. After an export, the app shows a
 **Reveal export folder** button to find those files, and an optional link that opens
 Lotsof3D's print request page in your web browser. Nothing is uploaded by ribprint: you
 choose whether to attach the files on that page.
@@ -157,7 +157,7 @@ the scan itself does.
 - **Smooth joins**: bone and cartilage (and the discs) share the face where they
   touch and are smoothed as one surface, so a rib runs straight into its cartilage
   with no rounded ends or groove, and the parts fit together exactly in a
-  multi-colour print, with no gap or overlap. The smoothing removes the voxel
+  multi-color print, with no gap or overlap. The smoothing removes the voxel
   steps without shrinking anything.
 - **Contrast dye in the blood**: on scans where dye was injected (for example a CT
   angiogram for a blood clot), the heart and big blood vessels are as bright as bone.
@@ -181,7 +181,7 @@ a rib or vertebra) and sealed pinholes, rib ends made solid
 where they meet their cartilage, and bone or cartilage joined across a gap. What was
 left out (dye, shoulder blades, loose bits in the belly) stays out of both.
 
-In the app, tick **show automatic fixes** under the slices to colour what the fixes
+In the app, tick **show automatic fixes** under the slices to color what the fixes
 added (purple: filled, teal: sealed rib end, green: joined across a gap). To see the
 model without them, pick **As found, before the fixes** in step 4, then preview or
 export it as usual. Switching needs no new search, and your hand edits stay on top of
@@ -224,8 +224,8 @@ above). There is nothing to install first. Then:
    so a faster graphics card doesn't help. If a step runs past its usual time, the
    box says so; it is still working.
    While bone and cartilage are being found, the top-down view steps up and down
-   through the scan and colours in what has been found so far, so you can watch it.
-   Those colours are only a preview: the finished result replaces them, and if the
+   through the scan and colors in what has been found so far, so you can watch it.
+   Those colors are only a preview: the finished result replaces them, and if the
    search is stopped or fails, the slices go back to the last real result. Click or
    scroll a view to look around yourself while it works.
    When the model is ready the app moves to the **3D model** page, where the model
@@ -247,7 +247,7 @@ above). There is nothing to install first. Then:
    **Spots to check** (at the top of *Touch up*) counts the places where the search
    joined bone or cartilage across a gap, left a gap open, or found loose cartilage.
    **Show on the slices** puts the crosshairs on the first one, and **Next** and
-   **Previous** step through the rest. Untick **show colours** to see the scan itself
+   **Previous** step through the rest. Untick **show colors** to see the scan itself
    there: a gap can be real, or tissue too faint to find.
    **Delete a bone in 3D**: press **Click to delete** above the 3D view, point at a
    bone (it turns red), and click. Only that bone goes: ribprint splits the model into
@@ -271,7 +271,7 @@ above). There is nothing to install first. Then:
    starts as just the chest; drag the sliders to take in more.
 5. **Update 3D preview** to see your touch-ups in 3D (after a lasso or a speck
    clean-up it updates by itself), then **Export print files**
-   (`print_model.3mf` with the four coloured parts, the STLs and viewer.html). Each
+   (`print_model.3mf` with the four colored parts, the STLs and viewer.html). Each
    export goes into a new folder of its own inside the folder you pick, named after the
    title and the date and time (for example `3D model from CT scan 2026-12-13 19-30`),
    so several exports never mix or overwrite each other. Or save a copy of the scan without patient details to send to someone.

@@ -204,7 +204,7 @@ def joined_meshes(masks: dict, spacing, smooth_iters: int = 15, min_piece_ml: di
     """Surfaces for touching parts, e.g. {"bone": ..., "cartilage": ...}: they share
     the faces where they meet and are smoothed together, so a rib and its cartilage
     (or a vertebra and its disc) meet flush, with no rounded ends, groove, gap or
-    overlap, and a two-colour print fits together. Output in millimetres,
+    overlap, and a two-color print fits together. Output in millimetres,
     x/y/z = L/P/S; a part with nothing in it comes back as None."""
     spacing = tuple(float(s) for s in spacing)
     vox_ml = float(np.prod(spacing)) / 1000.0
@@ -283,7 +283,7 @@ def tissue_meshes(masks, spacing, smooth=15, progress=None):
 
 
 def print_meshes(masks, spacing, scale=1.0, smooth=15, progress=None):
-    """Make aligned colour parts and a separate one-colour print from the same edits."""
+    """Make aligned color parts and a separate one-color print from the same edits."""
     if not np.isfinite(scale) or scale <= 0:
         raise ValueError("Print scale must be a positive, finite number.")
     parts = tissue_meshes(masks, spacing, smooth, progress)
@@ -294,7 +294,7 @@ def print_meshes(masks, spacing, scale=1.0, smooth=15, progress=None):
     single = None
     if len(placed) > 1:
         if progress:
-            progress("Making the one-colour surface")
+            progress("Making the one-color surface")
         for mesh in placed.values():
             # lookups trimesh keeps (edges, adjacency...) can take several times the mesh's own
             # memory; they are worked out again when needed, so free them for the next step
@@ -391,7 +391,7 @@ def save_stls(placed, single, out_dir, report, log):
 def place_for_printing(meshes: dict, scale: float = 1.0) -> dict:
     """Scale every part together and move them as one so the lowest point sits on
     the print bed (z=0), centred on x/y. Parts keep their positions relative to
-    each other, so a two-colour print lines up in the slicer."""
+    each other, so a two-color print lines up in the slicer."""
     live = {k: m.copy() for k, m in meshes.items() if m is not None}
     if not live:
         return {}

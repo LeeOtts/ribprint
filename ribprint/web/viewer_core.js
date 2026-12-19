@@ -62,7 +62,7 @@ const RibViewer = (() => {
     return new Blob([buf], { type: "model/stl" });
   }
 
-  // ---- 3MF: one file, each part its own named, coloured object, lined up in place.
+  // ---- 3MF: one file, each part its own named, colored object, lined up in place.
   // Same layout as ribprint/threemf.py (see there for what each slicer does with it).
   const CRC_TABLE = (() => {
     const t = new Uint32Array(256);

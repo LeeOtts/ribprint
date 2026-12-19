@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 PART_STYLE = {
-    # name: (label, colour, opacity, print note)
+    # name: (label, color, opacity, print note)
     "bone": ("Bone", "#EDE6D0", 1.0, "ivory"),
     "spine": ("Spine", "#EDE6D0", 1.0, "ivory"),
     "cartilage": ("Cartilage and discs", "#F2C94C", 0.55, "translucent yellow"),
@@ -32,16 +32,16 @@ PART_STYLE = {
 # filament 3 is always the red one and 4 the grey one)
 SLOTS = {"bone": 1, "spine": 1, "cartilage": 2, "calcium": 3, "metal": 4}
 MAX_FACES = {"bone": 220_000, "spine": 120_000, "cartilage": 120_000, "calcium": None, "metal": None}
-SINGLE_MAX_FACES = 400_000    # the one-colour surface the viewer can download (all_parts.stl)
+SINGLE_MAX_FACES = 400_000    # the one-color surface the viewer can download (all_parts.stl)
 
 
-def colours_note(discs: int, calcium: int, metal: bool = False) -> str:
-    """The line under the model in viewer.html: what was found and the suggested colours."""
+def colors_note(discs: int, calcium: int, metal: bool = False) -> str:
+    """The line under the model in viewer.html: what was found and the suggested colors."""
     found = f"{discs} spinal discs and {calcium} possible calcium spot(s) found"
     if metal:
         found += ", and metal (screws, plates or wires; plastic implants don't show on CT)"
-    return (found + ". Suggested print colours: bone and spine ivory, cartilage and discs translucent yellow, calcium red"
-            + (", metal grey" if metal else "") + ". The colours are print materials: they can't show an injury "
+    return (found + ". Suggested print colors: bone and spine ivory, cartilage and discs translucent yellow, calcium red"
+            + (", metal grey" if metal else "") + ". The colors are print materials: they can't show an injury "
             "or healing.")
 
 
@@ -126,7 +126,7 @@ def build_viewer(meshes: dict, out_path: str, title: str = "3D model from CT sca
             single = single.simplify_quadric_decimation(face_count=SINGLE_MAX_FACES)
         except Exception:
             pass                  # fast_simplification not installed: keep full detail
-    # Keep the one-colour surface out of the scene. Decode it only on download.
+    # Keep the one-color surface out of the scene. Decode it only on download.
     payload = json.dumps({"title": title, "note": note, "parts": parts,
                           "single": _pack(single) if single is not None and len(single.faces) else None})
     core = (Path(__file__).parent / "web" / "viewer_core.js").read_text(encoding="utf-8")
@@ -247,25 +247,25 @@ __VIEWER_CORE__
       row.append(cb, sw, lb); box.append(row);
       const b = document.createElement("button");
       b.textContent = p.label + " (.stl)";
-      b.title = p.printNote ? "Suggested colour: " + p.printNote : "";
+      b.title = p.printNote ? "Suggested color: " + p.printNote : "";
       b.onclick = () => RibViewer.download(RibViewer.stlBlob([p]), p.name + ".stl");
       dl.append(b);
     }
     if (MODEL.single) {
-      const all = document.createElement("button"); all.textContent = "One colour (.stl)";
+      const all = document.createElement("button"); all.textContent = "One color (.stl)";
       all.onclick = async () => {
         all.disabled = true; all.textContent = "Making the STL…";
         try {
           const mesh = await RibViewer.unpack(MODEL.single);
           RibViewer.download(RibViewer.stlBlob([{mesh}]), "all_parts.stl");
-          all.textContent = "One colour (.stl)";
+          all.textContent = "One color (.stl)";
         } catch (err) { all.textContent = "STL failed. Try again"; console.error(err); }
         finally { all.disabled = false; }
       };
       dl.prepend(all);
     }
     const mf = document.createElement("button"); mf.className = "primary";
-    mf.textContent = "All parts, one colour each (.3mf)";
+    mf.textContent = "All parts, one color each (.3mf)";
     mf.title = "One file for Bambu Studio, OrcaSlicer, PrusaSlicer or Cura: bone, cartilage, calcium and any metal as separate parts, lined up, so each gets its own filament. " +
       "Made from this viewer's copy of the model, which is slightly simplified; the ribprint app's own export has full detail.";
     mf.onclick = async () => {

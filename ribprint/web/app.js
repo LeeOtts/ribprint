@@ -158,7 +158,7 @@ const clock = sec => { sec = Math.max(0, Math.round(sec || 0)); return Math.floo
 
 // ---------- watching the search: while bone and cartilage are being found, the
 // top-down view steps up and down through the scan (the line in the front and side
-// views shows where), with what has been found so far coloured in. The colours are
+// views shows where), with what has been found so far colored in. The colors are
 // only a preview: when the search ends, stops or fails, every view is loaded again
 // from the real result. Clicking or scrolling a view hands the views back to the user. ----------
 const SWEEP_MS = 150;
@@ -222,7 +222,7 @@ function showWork(s) {   // the "working on it" box over the views
   // a 3D rebuild after moving a fix slider stays in the corner too, so the sliders can still be moved
   w.classList.toggle("live", live || (s.task === "building the 3D preview" && st.fixRebuild));
   if (live) { startSweep(); if (s.live) sweepFound(s.live); } else stopSweep();
-  $("#workLive").textContent = live ? "The colours on the slices are only what's been found so far, not the finished result. Click or scroll a view to look around." : "";
+  $("#workLive").textContent = live ? "The colors on the slices are only what's been found so far, not the finished result. Click or scroll a view to look around." : "";
   $("#workTitle").textContent = title + "…";
   const known = typeof done === "number";
   $("#workBar").parentElement.classList.toggle("unknown", !known);
@@ -359,7 +359,7 @@ async function afterJob(s) {
     setLog((s.result && s.result.model === "found" ? "Saved the model as found, before the automatic fixes. " : "") +
            (s.result && s.result.turned_down && s.result.turned_down.length
              ? "Saved with some automatic fixes turned down (" + s.result.turned_down.join(", ") + "). " : "") +
-           "Saved print_model.3mf (ribs, spine, cartilage, calcium and any metal as separate coloured parts for your slicer), " +
+           "Saved print_model.3mf (ribs, spine, cartilage, calcium and any metal as separate colored parts for your slicer), " +
            "the STL files and viewer.html in a new folder of their own: " + (s.result ? s.result.folder : "inside the chosen folder") + ".");
     showExportDone(res);
   }
@@ -711,7 +711,7 @@ async function click3d(e) {
     st.pos = { x, y, z: Math.max(st.z_range[0], Math.min(st.z_range[1] - 1, z)) };
     refreshAll();
     setLog("The crosshairs show the spot you clicked on the model (the 3D surface is smoothed, so it can be a little off). " +
-      "Untick “show colours” to see the scan itself.");
+      "Untick “show colors” to see the scan itself.");
     return;
   }
   try {

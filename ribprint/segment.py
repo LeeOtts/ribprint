@@ -104,7 +104,7 @@ class Settings:
                                       #    to show as a gap (upper back, worn or squashed discs): its dark line
                                       #    becomes disc. Also gives back to the bone 'discs' in the middle of a
                                       #    vertebra (dark spongy bone with no end plates around it)
-    # --- calcium buildup (its own part, printed in a third colour)
+    # --- calcium buildup (its own part, printed in a third color)
     find_calcium: bool = True
     calc_hu: float = 200.0            # calcium is at least this bright (cartilage is ~80-150)...
     calc_peak_hu: float = 300.0       # ...with a core at least this bright (ignores noise specks)
@@ -135,7 +135,7 @@ class Settings:
     contrast_rim_hu: float = 50.0     # ...and are blood if their middle is this much brighter than their own
                                       #    edge (bone has a bright hard shell; a pool of blood fades at its edge)
     contrast_min_ml: float = 5.0      # ...only acted on when at least this much is found
-    # --- metal (screws, plates, rods, wires, clips: its own part, printed in a fourth colour)
+    # --- metal (screws, plates, rods, wires, clips: its own part, printed in a fourth color)
     find_metal: bool = True
     metal_hu: float = 3000.0          # metal is far brighter than any bone: a piece counts only if a core of
                                       #    a few voxels is at least this bright (most scanners store metal as

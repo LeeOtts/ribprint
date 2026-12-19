@@ -1,4 +1,4 @@
-"""Checks the .3mf print file: one model made of separate, named, coloured parts (bone,
+"""Checks the .3mf print file: one model made of separate, named, colored parts (bone,
 cartilage and discs, calcium) that stay exactly where they are, with the hints that
 Bambu Studio, OrcaSlicer and Cura read, and the same file from the viewer's download
 button (when Node.js is installed).
@@ -27,7 +27,7 @@ CURA = "{%s}" % threemf.CURA_NS
 
 
 def read_3mf(path):
-    """What a slicer sees in the file: parts (name, colour, vertices placed on the bed,
+    """What a slicer sees in the file: parts (name, color, vertices placed on the bed,
     triangles, Cura hints), the assembly, the build move and the Bambu/Orca settings."""
     with zipfile.ZipFile(path) as z:
         assert z.testzip() is None
@@ -37,7 +37,7 @@ def read_3mf(path):
         root = ET.fromstring(z.read("3D/3dmodel.model"))
         cfg = ET.fromstring(z.read("Metadata/model_settings.config"))
     assert root.get("unit") == "millimeter"
-    colours = [(b.get("name"), b.get("displaycolor")) for b in root.find("m:resources/m:basematerials", NS)]
+    colors = [(b.get("name"), b.get("displaycolor")) for b in root.find("m:resources/m:basematerials", NS)]
     item = root.find("m:build/m:item", NS)
     t = [float(v) for v in item.get("transform").split()]
     assert t[:9] == [1, 0, 0, 0, 1, 0, 0, 0, 1]
@@ -53,7 +53,7 @@ def read_3mf(path):
         v = np.array([[float(x.get(a)) for a in "xyz"] for x in m.find("m:vertices", NS)])
         f = np.array([[int(x.get(a)) for a in ("v1", "v2", "v3")] for x in m.find("m:triangles", NS)])
         hints = {x.get("name"): x.text for x in obj.findall("m:metadatagroup/m:metadata", NS)}
-        parts[obj.get("name")] = {"id": obj.get("id"), "colour": colours[int(obj.get("pindex"))][1],
+        parts[obj.get("name")] = {"id": obj.get("id"), "color": colors[int(obj.get("pindex"))][1],
                                   "pid": obj.get("pid"), "v": v + move, "f": f, "hints": hints}
     settings = {}
     for o in cfg.findall("object"):
@@ -62,7 +62,7 @@ def read_3mf(path):
             md = {x.get("key"): x.get("value") for x in p.findall("metadata")}
             settings[p.get("id")] = (md["name"], int(md["extruder"]))
     return {"files": names, "types": types, "rels": rels, "parts": parts, "whole": whole,
-            "move": move, "settings": settings, "colours": colours}
+            "move": move, "settings": settings, "colors": colors}
 
 
 def closed(f):
@@ -98,9 +98,9 @@ def check_file(got, placed, tol):
     hi = np.vstack([p["v"] for p in got["parts"].values()]).max(0) - got["move"]
     assert np.allclose((lo[:2] + hi[:2]) / 2 + got["move"][:2], threemf.BED_CENTRE, atol=tol)
     assert abs(lo[2] + got["move"][2]) < tol                       # standing on the bed
-    for label, (key, colour, slot) in want.items():
+    for label, (key, color, slot) in want.items():
         p = got["parts"][label]
-        assert p["colour"] == colour and p["pid"] == "1"
+        assert p["color"] == color and p["pid"] == "1"
         assert closed(p["f"]), f"{label} has holes or flipped triangles"
         # exactly where it was, apart from the one move of the whole model onto the bed
         src = np.asarray(placed[key].vertices)
@@ -124,7 +124,7 @@ def src_hi(placed):
     return np.vstack([m.vertices for m in placed.values()]).max(0)
 
 
-def test_parts_named_coloured_and_in_place():
+def test_parts_named_colored_and_in_place():
     placed = sample_parts()
     with tempfile.TemporaryDirectory() as tmp:
         f = os.path.join(tmp, "print_model.3mf")
@@ -148,7 +148,7 @@ def test_missing_parts_left_out():
         assert threemf.save_3mf(placed, f) == ["cartilage"]
         got = read_3mf(f)
         assert list(got["parts"]) == ["Cartilage and discs"]
-        assert got["colours"] == [("Cartilage and discs", "#F2C94CFF")]
+        assert got["colors"] == [("Cartilage and discs", "#F2C94CFF")]
         # cartilage keeps filament 2 even alone, so filament 3 always means red
         assert got["settings"][got["parts"]["Cartilage and discs"]["id"]][1] == 2
         try:
@@ -159,7 +159,7 @@ def test_missing_parts_left_out():
 
 
 def test_touching_parts_stl():
-    """The one-colour print (all_parts.stl) is the outside of all the parts together:
+    """The one-color print (all_parts.stl) is the outside of all the parts together:
     no doubled walls where they touch, and no calcium shell sealed inside."""
     bone = np.zeros((30, 30, 60), bool)
     bone[6:24, 6:24, 5:30] = True
@@ -227,7 +227,7 @@ def test_viewer_download():
         r = subprocess.run([node, js, core, model, out], capture_output=True, text=True, timeout=120)
         assert r.returncode == 0, r.stderr
         got = read_3mf(out)
-        # the viewer's one-colour download is the one-colour surface, not the parts stacked
+        # the viewer's one-color download is the one-color surface, not the parts stacked
         downloaded = trimesh.load(out + ".stl")
         assert downloaded.is_volume and np.allclose(downloaded.extents, single.extents)
         # the screen copy stores corners to about 1/65535 of the part's size
@@ -237,7 +237,7 @@ def test_viewer_download():
 
 if __name__ == "__main__":
     t = time.time()
-    test_parts_named_coloured_and_in_place()
+    test_parts_named_colored_and_in_place()
     test_missing_parts_left_out()
     test_touching_parts_stl()
     test_viewer_download()

@@ -614,7 +614,7 @@ def test_gap_marks_show_but_never_print():
         assert np.allclose(size * 2, s.preview_info["size_mm"])
         assert np.allclose(size, [22.5, 10, 10], atol=0.6), size
         assert s.job["result"]["size_mm"] == rep["assembly_size_mm"]
-        # the one-colour file is the outside of the model: no doubled walls inside it, and
+        # the one-color file is the outside of the model: no doubled walls inside it, and
         # the real gap between the bone and the cartilage stays open
         import trimesh
         one = trimesh.load(os.path.join(out, "all_parts.stl"))

@@ -59,7 +59,7 @@ syndrome, looking at a model of their own body.
   mesh part ("spine", same filament as bone), split at mesh time from the bone mask.
 - **Mesh joins (`mesh.py`):** touching parts (bone, cartilage and discs) go through
   `joined_meshes`/`smooth_together` (shared vertices, windowed-sinc smoothing), so
-  multi-colour 3MF parts meet flush without shrinking.
+  multi-color 3MF parts meet flush without shrinking.
 - **Quick preview (`app/session.py`):** `_halve` uses a majority vote but keeps thin
   parts and calcium, so ribs aren't fattened and thin walls don't vanish.
 - **Window icon (`app/__main__.py`):** `window_icon()` stays Linux-only. Passing a

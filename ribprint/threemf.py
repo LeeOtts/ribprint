@@ -1,5 +1,5 @@
 """Save the print as one .3mf file: bone, cartilage (with the spinal discs), calcium
-and metal (when the scan has any) as separate, named, coloured parts of one model, lined up exactly as in the body.
+and metal (when the scan has any) as separate, named, colored parts of one model, lined up exactly as in the body.
 
 Checked by opening real files in Bambu Studio 2.9, OrcaSlicer 2.5, PrusaSlicer 2.7 and
 UltiMaker Cura 5.14 (December 2026; again with all five parts, bone, spine, cartilage,
@@ -19,8 +19,8 @@ calcium and metal, with every part named and in place):
 What is inside (plain 3MF core spec, plus small hints that slicers which don't know
 them simply skip):
   3D/3dmodel.model
-    basematerials 1    the suggested colour of each part, shown by 3D viewers
-    objects 2, 3, ...  one closed mesh per part, each with its name and colour, plus Cura
+    basematerials 1    the suggested color of each part, shown by 3D viewers
+    objects 2, 3, ...  one closed mesh per part, each with its name and color, plus Cura
                        hints: which extruder, and "don't drop this part to the bed"
     last object        the whole model, made of the parts as components (no moves: they stay put)
     build              one item: the whole model, moved to the middle of a typical print bed
@@ -36,7 +36,7 @@ from xml.sax.saxutils import quoteattr
 
 import numpy as np
 
-# part names, colours and filament numbers (1 bone ivory, 2 cartilage and discs
+# part names, colors and filament numbers (1 bone ivory, 2 cartilage and discs
 # translucent yellow, 3 calcium red, 4 metal grey) are shared with the viewer's own 3MF download
 from .viewer import PART_STYLE, SLOTS
 # where the model's middle goes on the bed (mm): fits Bambu, Prusa and most 220 mm beds
@@ -60,9 +60,9 @@ RELS = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def style(name: str) -> tuple:
-    """(part name shown in the slicer, colour, filament number, suggested filament)."""
-    label, colour, _, note = PART_STYLE.get(name, (name.title(), "#BBBBBB", 1.0, ""))
-    return label, colour, SLOTS.get(name, max(SLOTS.values()) + 1), note
+    """(part name shown in the slicer, color, filament number, suggested filament)."""
+    label, color, _, note = PART_STYLE.get(name, (name.title(), "#BBBBBB", 1.0, ""))
+    return label, color, SLOTS.get(name, max(SLOTS.values()) + 1), note
 
 
 def usable(meshes: dict) -> dict:
@@ -144,8 +144,8 @@ def save_3mf(meshes: dict, path: str, title: str = "3D model from CT scan",
                      f' <metadata name="Application">{_esc(app)}</metadata>\n'
                      f' <metadata name="Description">{_esc("Suggested filaments: " + tip)}</metadata>\n'
                      ' <resources>\n  <basematerials id="1">\n').encode())
-            for label, colour, _, _ in styles:
-                f.write(f'   <base name={quoteattr(label)} displaycolor="{colour}FF"/>\n'.encode())
+            for label, color, _, _ in styles:
+                f.write(f'   <base name={quoteattr(label)} displaycolor="{color}FF"/>\n'.encode())
             f.write(b"  </basematerials>\n")
             for i, k in enumerate(names):
                 label, _, slot, _ = styles[i]

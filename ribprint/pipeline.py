@@ -1,14 +1,14 @@
 """One call from scan to print files. The desktop app (step 2) will call this.
 
-Output files (all in millimetres, lined up with each other for multi-colour prints):
+Output files (all in millimetres, lined up with each other for multi-color prints):
   bone.stl        ribs, breastbone and any other bone (shoulder blades, collar bones and arms
                   left out)                                                            -> ivory
   spine.stl       the spine: vertebrae with their arches and processes                -> ivory
   cartilage.stl   costal cartilage AND spinal discs, printed in the same material     -> translucent yellow
   calcium.stl     calcium buildup found inside cartilage or discs                      -> red
   metal.stl       metal implants: screws, plates, rods, wires, clips (if any)          -> grey
-  all_parts.stl   everything together, for a one-colour print
-  print_model.3mf all of the above in one file, as separate named, coloured parts lined up in
+  all_parts.stl   everything together, for a one-color print
+  print_model.3mf all of the above in one file, as separate named, colored parts lined up in
                   place: open it in Bambu Studio / OrcaSlicer / PrusaSlicer / Cura and give each
                   part its own filament
   viewer.html     one-file 3D viewer to share: turn, zoom, hide parts, download the 3MF or STLs
@@ -133,7 +133,7 @@ def convert(scan_path: str, out_dir: str, region: str = "chest",
         log("Saved print_model.3mf with " + ", ".join(placed))
     if make_viewer and placed:
         from . import viewer
-        note = viewer.colours_note(n_discs, n_calc, "metal" in placed)
+        note = viewer.colors_note(n_discs, n_calc, "metal" in placed)
         if report["spine_notes"]:
             note += " On the spine, worth a look: " + " ".join(report["spine_notes"])
         report["viewer_faces"] = viewer.build_viewer(placed, os.path.join(out_dir, "viewer.html"),
