@@ -5,7 +5,8 @@
 #     --self-test, and open the real app window once on Windows and Mac with
 #     --window-test. Builds from main replace the files on the "latest-build" test
 #     release (Releases page).
-#   - A tag also publishes a GitHub release with the three files.
+#   - A tag also publishes a GitHub release with the three files, marked as the
+#     newest release (not a pre-release).
 # While the repository is private, builds use the free monthly GitHub Actions
 # minutes (a Mac minute counts as 10), so bundle changes into fewer pushes.
 name: Build downloads
@@ -243,6 +244,8 @@ jobs:
               gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
             fi
           else
-            gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --prerelease \
-              --title "ribprint ${TAG#v} (test build)" --notes-file packaging/release_notes.md
+            # A version tag is a published release, shown as the newest on the
+            # Releases page (latest-build stays a test pre-release).
+            gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --latest \
+              --title "ribprint ${TAG#v}" --notes-file packaging/release_notes.md
           fi
