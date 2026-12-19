@@ -2,27 +2,28 @@
 and metal (when the scan has any) as separate, named, coloured parts of one model, lined up exactly as in the body.
 
 Checked by opening real files in Bambu Studio 2.9, OrcaSlicer 2.5, PrusaSlicer 2.7 and
-UltiMaker Cura 5.14 (December 2026):
-  Bambu Studio  one object with 3 named parts, but all on filament 1: it opens any 3MF
+UltiMaker Cura 5.14 (December 2026; again with all five parts, bone, spine, cartilage,
+calcium and metal, with every part named and in place):
+  Bambu Studio  one object with named parts, but all on filament 1: it opens any 3MF
                 with Metadata/model_settings.config as a project and drops filament
                 choices made by other programs, so the user picks one per part. (Without
                 that file it offers "Simplify Colors" filament matching instead, but then
                 names the parts "<title>", "<title>_2", ... and OrcaSlicer loses the names
                 and filaments too, so we keep it.)
-  OrcaSlicer    one object with 3 named parts; it adds filaments 1/2/3 and the parts use them.
+  OrcaSlicer    one object with named parts; it adds filaments 1/2/3(/4) and the parts use them.
   PrusaSlicer   asks "load as a single object having multiple parts?": Yes gives one
-                object with 3 named parts on extruders 1/2/3.
-  Cura          one group of 3 named models, pre-set to extruders 1/2/3 (on printers with
-                that many). Ungrouping keeps them in place.
+                object with named parts on extruders 1/2/3(/4).
+  Cura          one group of named models, pre-set to extruders 1/2/3(/4) (on printers with
+                that many; a missing extruder falls back to 1). Ungrouping keeps them in place.
 
 What is inside (plain 3MF core spec, plus small hints that slicers which don't know
 them simply skip):
   3D/3dmodel.model
-    basematerials 1    the three suggested colours, shown by 3D viewers
-    objects 2, 3, 4    one closed mesh per part, each with its name and colour, plus Cura
+    basematerials 1    the suggested colour of each part, shown by 3D viewers
+    objects 2, 3, ...  one closed mesh per part, each with its name and colour, plus Cura
                        hints: which extruder, and "don't drop this part to the bed"
-    object 5           the whole model, made of components 2, 3, 4 (no moves: they stay put)
-    build              one item: object 5, moved to the middle of a typical print bed
+    last object        the whole model, made of the parts as components (no moves: they stay put)
+    build              one item: the whole model, moved to the middle of a typical print bed
   Metadata/model_settings.config
                        part names for Bambu Studio / OrcaSlicer, and filament numbers
                        (OrcaSlicer uses them; Bambu Studio resets every part to 1)
