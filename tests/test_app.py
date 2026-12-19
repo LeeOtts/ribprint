@@ -643,6 +643,57 @@ def test_gap_marks_show_but_never_print():
     assert not s.job["error"] and "names" in s.preview_info and "size_mm" not in s.preview_info
 
 
+def test_metal_is_its_own_part():
+    """Metal (label 5) is its own part everywhere: the 3D preview (where the Metal button
+    only hides it from view), a click deletes one metal piece and nothing else, and the
+    export saves metal.stl and a 4th, grey part in the 3MF. The quick preview keeps a
+    wire one voxel thin."""
+    import zipfile
+    from ribprint import scan_io
+    from ribprint.app.session import NO_EDIT
+    s = Session()
+    s.scan = scan_io.Scan(hu=np.zeros((40, 40, 60), np.float32), spacing=(1.0, 1.0, 1.0), origin=(0, 0, 0))
+    s.auto = np.zeros((40, 40, 60), np.uint8)
+    s.auto[10:30, 10:30, 5:25] = 1                     # a block of bone (a vertebra)...
+    s.auto[18:22, 18:22, 2:20] = 5                     # ...with a screw in it, its head sticking out
+    s.auto[15:25, 15:25, 32:50] = 2                    # cartilage
+    s.edits = np.full(s.auto.shape, NO_EDIT, np.uint8)
+    s.z_range, s.settings = (0, 40), seg.Settings()
+    s.extra = {"metal": {"pieces": 1, "ml": 0.29}}
+    got = []
+    s.preview(got.append)
+    wait(s)
+    parts = {p["name"]: p for p in got[0]}
+    assert set(parts) == {"bone", "cartilage", "metal"} and "ids" in parts["metal"], set(parts)
+    assert parts["metal"]["slot"] == 4 and parts["metal"]["color"] == "#7D8794"
+    with tempfile.TemporaryDirectory() as tmp:
+        s.export(tmp, "metal test")
+        wait(s)
+        out = s.job["result"]["folder"]
+        rep = json.load(open(os.path.join(out, "report.json")))
+        assert "metal.stl" in os.listdir(out) and rep["parts"]["metal"]["watertight"]
+        assert rep["print_3mf"]["parts"] == ["bone", "cartilage", "metal"]
+        assert abs(rep["parts"]["metal"]["volume_ml"] - 0.288) < 0.05
+        assert "PEEK" in rep["metal_note"]
+        with zipfile.ZipFile(os.path.join(out, "print_model.3mf")) as z:
+            cfg = z.read("Metadata/model_settings.config").decode()
+        assert 'value="Metal (screws, plates, wires)"' in cfg and 'key="extruder" value="4"' in cfg
+        html = open(os.path.join(out, "viewer.html"), encoding="utf-8").read()
+        assert "metal grey" in html and "plastic implants" in html
+    # a click on the screw deletes the screw only, and says what it was
+    pc = s.ensure_pieces()
+    r = s.delete_piece(pc.at(20, 20, 3), s.pieces_gen, force=True)
+    assert r["deleted"] == 4 * 4 * 18 and r["label"] == "metal", r
+    lab = s.labels()
+    assert not (lab == 5).any() and (lab == 1).sum() == 20 * 20 * 20 - 4 * 4 * 15
+    # the quick preview keeps a one-voxel wire, as metal, even through bone
+    big = np.zeros((20, 20, 20), np.uint8)
+    big[4:16, 4:16, 4:16] = 1
+    big[:, 9, 9] = 5
+    h = _halve(big)
+    assert (h == 5).any(axis=(1, 2)).all()
+
+
 def test_switching_back_shows_the_kept_3d_model():
     """Switching to the other model and back shows the 3D preview kept from before at
     once, with the same bone numbers, but only while nothing has changed: after an edit
@@ -1282,6 +1333,7 @@ if __name__ == "__main__":
     test_empty_preview_says_so()
     test_old_model_not_served_after_opening_another_scan()
     test_gap_marks_show_but_never_print()
+    test_metal_is_its_own_part()
     test_one_search_two_models()
     test_fix_pieces_shortest_first()
     test_fix_sliders()

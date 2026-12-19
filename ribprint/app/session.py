@@ -1,7 +1,7 @@
 """Everything the desktop app does to one open scan: load, find tissues, show
 slices, hand edits (paint, erase, delete a blob, undo), 3D preview and export.
 
-Labels: 0 nothing, 1 bone, 2 cartilage, 3 spinal disc, 4 calcium.
+Labels: 0 nothing, 1 bone, 2 cartilage, 3 spinal disc, 4 calcium, 5 metal.
 Hand edits live in their own layer (255 = no edit), so re-running the automatic
 step with new settings keeps everything painted by hand.
 
@@ -29,10 +29,10 @@ from scipy import ndimage as ndi
 from .. import mesh as meshlib
 from .. import pieces as pieceslib, scan_io, segment as seg, threemf, tlog, viewer
 
-NAMES = {0: "nothing", 1: "bone", 2: "cartilage", 3: "disc", 4: "calcium"}
+NAMES = {0: "nothing", 1: "bone", 2: "cartilage", 3: "disc", 4: "calcium", 5: "metal"}
 VIEW_NAMES = {"z": "top-down", "y": "front", "x": "side"}
 NO_EDIT = 255
-THREEMF_NAME = "print_model.3mf"   # one file, bone / cartilage / calcium as separate coloured parts
+THREEMF_NAME = "print_model.3mf"   # one file, bone / cartilage / calcium / metal as separate coloured parts
 # the two models one search gives (see set_model)
 MODELS = {"fixed": "with the automatic fixes", "found": "as found, before the automatic fixes"}
 # the kinds of automatic fix that can each be turned down (see set_fix_keep), as named in seg.FIX_NAMES
@@ -49,7 +49,8 @@ WINDOWS = {"soft": (50.0, 450.0), "bone": (400.0, 1800.0)}   # (level, width) in
 UNDO_LIMIT = 40
 HISTORY_LIMIT = 2000
 # asking "delete all of it?" first for pieces bigger than this (ml)
-BIG_PIECE_ML = {"spine": 0.0, "vertebra": 60.0, "bone": 60.0, "cartilage": 40.0, "disc": 40.0, "calcium": 40.0}
+BIG_PIECE_ML = {"spine": 0.0, "vertebra": 60.0, "bone": 60.0, "cartilage": 40.0, "disc": 40.0, "calcium": 40.0,
+                "metal": 40.0}
 # How long a step usually takes, in seconds per million voxels (fast computer, slow
 # computer). Timed on real scans: the bone search runs at about 2.5 s per million
 # voxels on a 4-core computer (a 512 x 512 scan of 455 slices took about 4.5 minutes)
@@ -312,14 +313,14 @@ class Session:
             # search goes on. Weak references, so a mask the search has finished with
             # is freed at once instead of being kept for the view.
             self.live = {k: weakref.ref(masks[n]) for k, n in
-                         ((1, "bone"), (2, "cartilage"), (3, "discs"), (4, "calcium")) if n in masks}
+                         ((1, "bone"), (2, "cartilage"), (3, "discs"), (4, "calcium"), (5, "metal")) if n in masks}
             self.job["live"] += 1
 
         def work():
             scan = self.scan
             tlog.logger.info("Settings: " + json.dumps(asdict(st), default=str))
             lo, hi = self.job.get("usual") or (60, 180)
-            self.log(f"Finding bone, cartilage, discs and calcium… (usually {_minutes(lo, hi)} for this scan, "
+            self.log(f"Finding bone, cartilage, discs, calcium and metal… (usually {_minutes(lo, hi)} for this scan, "
                      "longer on older or busy computers)")
             self.live = {}
             try:
@@ -337,6 +338,7 @@ class Session:
         lab[m["cartilage"]] = 2
         lab[m["discs"]] = 3
         lab[m["calcium"]] = 4
+        lab[m["metal"]] = 5
         fixes = m["fixes"]
         pieces = seg.fix_pieces(fixes, scan.spacing)     # for the fix sliders
         with self.lock:
@@ -349,6 +351,8 @@ class Session:
             self.extra = {
                 "discs": int(ndi.label(m["discs"], np.ones((3, 3, 3), bool))[1]),
                 "calcium_spots": int(ndi.label(m["calcium"])[1]),
+                # metal found (screws, plates, wires...) and metal left out (at the skin, dye, shoulders)
+                "metal": m["metal_info"],
                 "gaps_repaired": {k: len(v) for k, v in m["repairs"].items()},
                 # where cartilage was joined across a gap, or a gap was left open: marked in 3D
                 "cartilage_joins": m["repairs"]["cartilage"],
@@ -863,6 +867,7 @@ class Session:
             "bone": lab == 1,
             "cartilage": (lab == 2) | (lab == 3),
             "calcium": lab == 4,
+            "metal": lab == 5,
         }, sp
 
     def preview(self, done):
@@ -870,7 +875,7 @@ class Session:
             self.log("Building the 3D preview…")
             version = self.model_version     # before anything is read: a change from here on is caught
             lab = self.labels()
-            if lab is not None and not np.isin(lab[self.z_range[0]:self.z_range[1]], (1, 2, 3, 4)).any():
+            if lab is not None and not np.isin(lab[self.z_range[0]:self.z_range[1]], (1, 2, 3, 4, 5)).any():
                 self._no_preview(done)
             del lab
             self.progress(0.0, "Making the bone and cartilage surfaces")
@@ -884,7 +889,7 @@ class Session:
             self.progress(0.9, "Simplifying the model for the screen")
             face_ids = self._face_pieces(raw, placed, pc)
             parts, _ = viewer.parts_payload(placed, {"bone": 110_000, "spine": 60_000, "cartilage": 60_000,
-                                                     "calcium": None},
+                                                     "calcium": None, "metal": None},
                                             face_ids=face_ids)
             self._preview_hides = None       # this preview is built without the deleted bones
             self.preview_info = {"gen": gen, "names": pc.names if pc else [],
@@ -960,14 +965,14 @@ class Session:
         f = 2 if cut.size > 25_000_000 else 1          # the quick preview halves big scans (see _masks)
         sp = np.array(self.scan.spacing, float) * f
         shift = placed[some].vertices[0] - raw[some].vertices[0]
-        allowed = {"bone": (1,), "spine": (1,), "cartilage": (2, 3), "calcium": (4,)}
+        allowed = {"bone": (1,), "spine": (1,), "cartilage": (2, 3), "calcium": (4,), "metal": (5,)}
 
         def ids(name, mesh):
             c = np.asarray(mesh.triangles_center) - shift            # mm, x/y/z
             v = c[:, ::-1] / sp                                     # voxels of the preview, z/y/x
             full = v * f + (0.5 if f == 2 else 0.0)
             full[:, 0] += lo
-            return pc.lookup(full, lab, allowed.get(name, (1, 2, 3, 4)), reach=2 + f)
+            return pc.lookup(full, lab, allowed.get(name, (1, 2, 3, 4, 5)), reach=2 + f)
         return ids
 
     def _screen_map(self, raw, placed):
@@ -1005,7 +1010,7 @@ class Session:
         return ok
 
     def lasso(self, mvp, loop, labels, apply=False):
-        """Delete everything of the given labels (1 bone, 2 cartilage, 3 disc, 4 calcium)
+        """Delete everything of the given labels (1 bone, 2 cartilage, 3 disc, 4 calcium, 5 metal)
         that the 3D preview shows inside a loop drawn on it, front to back. apply=False
         only says how much that would be. One step to undo."""
         with self.lock:
@@ -1113,11 +1118,12 @@ class Session:
                 self.progress(0.85, "Saving the 3MF file (separate coloured parts)")
                 report["print_3mf"] = {"file": THREEMF_NAME,
                                        "parts": threemf.save_3mf(placed, os.path.join(out_dir, THREEMF_NAME), title)}
-                self.log(f"Saved {THREEMF_NAME} (ribs, spine, cartilage and calcium as separate parts for your slicer)")
-            note = (f"{self.extra.get('discs', 0)} spinal discs and {self.extra.get('calcium_spots', 0)} possible "
-                    "calcium spot(s) found. Suggested print colours: bone and spine ivory, cartilage and discs "
-                    "translucent yellow, calcium red. The colours are print materials: they can't show an injury or "
-                    "healing.")
+                self.log(f"Saved {THREEMF_NAME} ({', '.join(report['print_3mf']['parts'])} as separate parts "
+                         "for your slicer)")
+            note = viewer.colours_note(self.extra.get('discs', 0), self.extra.get('calcium_spots', 0),
+                                       "metal" in placed)
+            if "metal" in placed:
+                report["metal_note"] = seg.METAL_NOTE
             if self.extra.get("spine_notes"):
                 note += " On the spine, worth a look: " + " ".join(self.extra["spine_notes"])
             if report["hand_edited_voxels"]:
@@ -1310,8 +1316,9 @@ def _halve(lab):
     instead puts the surface about 0.6 mm outside the real edge all round, which
     made ribs look fatter and rounder than they are (and than the exported files).
     Parts too thin to fill half a coarse voxel (walls, thin cartilage, small
-    calcium) would vanish that way, so for those any one fine voxel still counts,
-    and there the thinner, rarer tissue wins (calcium > disc > cartilage > bone)."""
+    calcium, wires and screws) would vanish that way, so for those any one fine voxel
+    still counts, and there the thinner, rarer tissue wins (metal > calcium > disc >
+    cartilage > bone)."""
     z, y, x = (d - d % 2 for d in lab.shape)
     lab = lab[:z, :y, :x]
     counts = [sum((v == L).view(np.uint8) for v in _eighths(lab)) for L in (1, 2, 3)]
@@ -1341,4 +1348,5 @@ def _halve(lab):
         m[box] = thin
         out[any_of(m) & (out < L)] = L
     out[any_of(lab == 4)] = 4
+    out[any_of(lab == 5)] = 5
     return out

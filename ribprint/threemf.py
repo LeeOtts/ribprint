@@ -1,5 +1,5 @@
-"""Save the print as one .3mf file: bone, cartilage (with the spinal discs) and calcium
-as separate, named, coloured parts of one model, lined up exactly as in the body.
+"""Save the print as one .3mf file: bone, cartilage (with the spinal discs), calcium
+and metal (when the scan has any) as separate, named, coloured parts of one model, lined up exactly as in the body.
 
 Checked by opening real files in Bambu Studio 2.9, OrcaSlicer 2.5, PrusaSlicer 2.7 and
 UltiMaker Cura 5.14 (December 2026):
@@ -36,7 +36,7 @@ from xml.sax.saxutils import quoteattr
 import numpy as np
 
 # part names, colours and filament numbers (1 bone ivory, 2 cartilage and discs
-# translucent yellow, 3 calcium red) are shared with the viewer's own 3MF download
+# translucent yellow, 3 calcium red, 4 metal grey) are shared with the viewer's own 3MF download
 from .viewer import PART_STYLE, SLOTS
 # where the model's middle goes on the bed (mm): fits Bambu, Prusa and most 220 mm beds
 BED_CENTRE = (110.0, 110.0)
@@ -65,7 +65,7 @@ def style(name: str) -> tuple:
 
 
 def usable(meshes: dict) -> dict:
-    """The parts worth saving, in bone/cartilage/calcium order (empty parts left out)."""
+    """The parts worth saving, in bone/cartilage/calcium/metal order (empty parts left out)."""
     order = [k for k in SLOTS if k in meshes] + [k for k in meshes if k not in SLOTS]
     return {k: meshes[k] for k in order
             if meshes[k] is not None and len(meshes[k].faces) > 0}

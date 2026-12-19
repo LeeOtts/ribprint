@@ -75,11 +75,12 @@ Run it on a scan (a DICOM folder, or one `.nrrd`, `.nii.gz` or `.mha` file) and 
 
 | File | What's in it | Suggested print colour |
 |---|---|---|
-| `print_model.3mf` | **everything in one file, as four separate parts** (bone, spine, cartilage and discs, calcium), lined up in place and already named and coloured, so your slicer can give each part its own filament. The easiest file for a colour print. | one filament per part |
+| `print_model.3mf` | **everything in one file, as separate parts** (bone, spine, cartilage and discs, calcium, and metal if any), lined up in place and already named and coloured, so your slicer can give each part its own filament. The easiest file for a colour print. | one filament per part |
 | `bone.stl` | ribs, breastbone and any other bone | ivory PLA |
 | `spine.stl` | the spine: the vertebrae with their arches and processes | ivory PLA |
 | `cartilage.stl` | costal cartilage **and** spinal discs (same material) | translucent yellow PLA |
 | `calcium.stl` | possible calcium buildup: spots inside cartilage or discs as bright as calcium | red PLA |
+| `metal.stl` | metal implants, only when the scan has any: screws, plates, rods, wires, clips | grey or silver PLA |
 | `all_parts.stl` | everything merged into one closed surface, for a one-colour print | |
 | `viewer.html` | one-file 3D viewer to share: turn, zoom, hide parts, download the 3MF or STLs (slightly simplified copies; the files above have full detail) | |
 | `report.json` | what was found and fixed, and places worth checking by hand | |
@@ -95,10 +96,11 @@ same, with the print's size.
 
 Open `print_model.3mf` in your slicer. It comes in as **one model made of four parts**:
 **Bone**, **Spine**, **Cartilage and discs** and **Calcium buildup**, already in the right
-place. The spine is its own part so you can hide it, print it alone or give it another
-colour; it meets the ribs flush, so together they print just as one bone part would.
+place, plus a fifth, **Metal**, when the scan has metal implants in it. The spine is its
+own part so you can hide it, print it alone or give it another colour; it meets the ribs
+flush, so together they print just as one bone part would.
 The file suggests a filament for each part: 1 = bone and spine (ivory), 2 = cartilage and discs
-(translucent yellow), 3 = calcium (red). OrcaSlicer, PrusaSlicer and Cura use these.
+(translucent yellow), 3 = calcium (red), 4 = metal (grey). OrcaSlicer, PrusaSlicer and Cura use these.
 Bambu Studio starts every part on filament 1, so there you pick them yourself (below).
 
 - **Bambu Studio**: open the file (double-click it, drag it in, or File > Import). The
@@ -309,7 +311,7 @@ Useful options:
 - `--keep-shoulders`: keep the shoulder blades, collar bones and arm bones
 - `--leave-cartilage-gaps`: don't join cartilage across short gaps; `report.json` lists the gaps left open
 - `--calcium-hu 200`: calcium sensitivity. Lower finds fainter calcium but may mark plain cartilage
-- `--no-discs`, `--no-calcium`, `--no-viewer`
+- `--no-discs`, `--no-calcium`, `--no-metal`, `--no-viewer`
 - `--scale 0.5`: print at half size
 - `--title "..."`: title shown in the viewer
 - `--anonymize-to FOLDER`: write a copy of the scan with patient details removed, then stop
@@ -321,7 +323,7 @@ used anywhere.
 
 | Scan | What it showed |
 |---|---|
-| Fake CT scans made by the tests (`tests/`) | Every build is checked on them: bone holes, cartilage, discs, calcium, thin rib ends, shoulders, bowel dye, joins and patient details. |
+| Fake CT scans made by the tests (`tests/`) | Every build is checked on them: bone holes, cartilage, discs, calcium, metal implants, thin rib ends, shoulders, bowel dye, joins and patient details. |
 | A public research whole-body CT (3.3 mm slices, arms up, dye in the bowel), the one used in the embodi3d "CT to 3D print" tutorial | Rib cage, cartilage and discs come out well; arms, shoulders and bowel dye are left out. |
 | A volunteer's chest CT, three series from the same scan: thin 0.8 mm, 2 mm, and a sharpened "lung" series | The thin and 2 mm series give nearly the same model (the 2 mm one finds fewer discs). The lung series finds far too much cartilage, so the app warns about it. Vertebrae: the thin series finds the joints between the vertebrae down most of the chest, thin upper-back discs included; the 2 mm series finds most of them and names the stretch where its slices are too thick to see the thinnest discs. |
 | A 1 mm chest CT with a sharpened "lung" filter and no dye | Grainy: false cartilage in the side and belly wall muscle. The app warns; clean up with *Lasso delete*. |
@@ -398,6 +400,18 @@ shell and a darker middle, a dye-filled heart chamber is brightest in the middle
 That rule only runs once a heart-sized pool of this kind is found between the lungs,
 and the aorta beside the spine is then followed by its smooth, even brightness.
 No cartilage is looked for deep inside the rib cage (heart, liver, stomach).
+Metal (screws, plates, rods, sternal wires, clips) is far brighter than any bone:
+most scanners store it at their top value, 3071 HU. A piece counts as metal when a
+core of a few touching voxels is at least 3000 HU (sharpened series push single
+voxels at the edge of dense bone that high, but not a solid core), and it reaches out
+from there through voxels of 2500 HU or more, then up to 1.5 mm through voxels of 2000
+HU or more. Before bone and cartilage are looked for, the metal is filled in from the
+tissue around it, and the voxels next to it keep the lower of their own value and
+that, so the metal's glow doesn't become a shell of false bone. Metal at the skin or
+outside the body (ECG leads, cables, jewellery) is left out. Contrast dye where it is
+injected can be as bright as metal: metal-bright pieces lying in blood left out for
+dye are left out with it, and on any scan with dye the app warns that a metal part
+near the arm or neck veins may be dye.
 Every threshold is a setting in `ribprint/segment.py`.
 
 The surfaces (`ribprint/mesh.py`) come from marching cubes on each part. Where bone
@@ -407,6 +421,13 @@ windowed-sinc filter that VTK and 3D Slicer use, the hidden meeting faces among
 themselves, and each part is given back the small volume the smoothing took.
 
 ## Known limits
+
+- Only metal implants are found. Plastic ones (PEEK cages and plates, used in some
+  spine and rib surgeries) look much like soft tissue on CT, so they are not in the
+  model, even when their metal screws are. Metal makes streaks on CT, so bone,
+  cartilage and discs within a few centimetres of it can show false holes or extra
+  bits. Very small metal can be missed on thick-slice scans and then shows as bone,
+  and tooth enamel and fillings show as metal if the scan reaches the mouth.
 
 - Calcium fused onto a rib tip or vertebra edge looks like bone on CT and isn't
   separated automatically. The app's paint tool (step 3) is meant for those.

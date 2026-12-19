@@ -131,6 +131,19 @@ class Settings:
     contrast_rim_hu: float = 50.0     # ...and are blood if their middle is this much brighter than their own
                                       #    edge (bone has a bright hard shell; a pool of blood fades at its edge)
     contrast_min_ml: float = 5.0      # ...only acted on when at least this much is found
+    # --- metal (screws, plates, rods, wires, clips: its own part, printed in a fourth colour)
+    find_metal: bool = True
+    metal_hu: float = 3000.0          # metal is far brighter than any bone: a piece counts only if a core of
+                                      #    a few voxels is at least this bright (most scanners store metal as
+                                      #    3071, their top value). Dense bone stays under about 2000, but sharp
+                                      #    'lung' and 'bone' series push single voxels at its edge near 3000...
+    metal_edge_hu: float = 2000.0     # ...and it reaches out through voxels at least this bright...
+    metal_reach_mm: float = 1.5       # ...no farther than this from that core (CT blurs metal edges outward)
+    metal_halo_mm: float = 1.5        # metal also brightens the voxels right around it: before bone and
+                                      #    cartilage are looked for, the metal and this far around it are
+                                      #    filled in from the tissue just outside, so bone isn't fattened
+    metal_skin_mm: float = 3.0        # metal lying at the skin or outside the body (ECG leads and pads,
+                                      #    cables, jewellery) is not an implant: left out
 
 
 # What each automatic fix added, as marked in segment()'s "fixes" volume (uint8, one
@@ -264,6 +277,137 @@ GRAINY_HU = 10.0              # warn when the lightly blurred scan is grainier t
 MUCH_CARTILAGE_ML = 300.0     # warn above this much cartilage (most chests have about 50-200 ml)
 CHEST_BELOW_MM = 130.0        # the chest, for the starting height: from this far below the lungs...
 CHEST_ABOVE_MM = 40.0         # ...to this far above them
+
+
+METAL_BODY_HU = 2500.0         # ...and the metal's body reaches out from that core through voxels this bright
+METAL_MIN_CORE = 4             # a metal piece has at least this many touching voxels of metal_hu or more
+                               # (sharp series push 1 or 2 voxels at the edge of dense bone that high)
+METAL_DYE_MM = 3.0             # metal-bright pieces touching blood left out for contrast dye are dye too
+METAL_STREAK_MM = 30.0         # how far metal streaks on CT reach, for the warning
+METAL_NOTE = ("Only metal is found: screws, plates, rods, wires and clips. Plastic implants (such as PEEK "
+              "cages and plates) look much like soft tissue on CT, so they are not in the model, even when "
+              "their metal screws are. Very small metal (clips, thin wires) can be missed on thick-slice scans "
+              "and then shows as bone. Tooth enamel and fillings show as metal if the scan reaches the mouth.")
+
+
+def metal_mask(hu: np.ndarray, body: np.ndarray, spacing, s: Settings) -> tuple[np.ndarray, np.ndarray, dict]:
+    """Metal in the scan: (inside, on_skin, info). inside is metal at least
+    metal_skin_mm under the skin: implants (screws, plates, rods, sternal wires,
+    clips). on_skin is metal at the skin or outside the body (ECG leads and pads,
+    cables, jewellery), never part of the model. Found from the scan itself (not a
+    blurred copy): a core of at least METAL_MIN_CORE voxels of metal_hu or more, the
+    voxels of METAL_BODY_HU or more joined to it, and around those the voxels of
+    metal_edge_hu or more up to metal_reach_mm away. Dense contrast dye where it is
+    injected can be as bright as metal; segment() leaves out what sits in the dye it
+    finds, and warns about the rest.
+    info: {"scan_max_hu": brightest value, "can_find": whether the scan stores values
+    bright enough to tell metal from bone}."""
+    empty = np.zeros(hu.shape, bool)
+    top = float(hu.max()) if hu.size else 0.0
+    info = {"scan_max_hu": round(top, 0), "can_find": top >= s.metal_hu,
+            # many voxels at exactly the brightest value: the scan cuts off brighter ones
+            "clipped": bool(top < s.metal_hu and int((hu == top).sum()) >= 20)}
+    if not info["can_find"]:
+        return empty, empty.copy(), info
+    body_hu = min(METAL_BODY_HU, s.metal_hu)
+    box = _bbox(hu >= body_hu, int(np.ceil(s.metal_reach_mm / min(spacing))) + 2, hu.shape)
+    if box is None:
+        return empty, empty.copy(), info
+    # the metal's body: voxels at least METAL_BODY_HU bright, joined to a core of at least
+    # METAL_MIN_CORE touching voxels of metal_hu or more
+    h = hu[box]
+    cl, cn = ndi.label(h >= s.metal_hu, np.ones((3, 3, 3), bool))
+    big = np.bincount(cl.ravel(), minlength=cn + 1) >= METAL_MIN_CORE
+    big[0] = False
+    bl, bn = ndi.label(h >= body_hu, np.ones((3, 3, 3), bool))
+    with_core = np.zeros(bn + 1, bool)
+    with_core[np.unique(bl[big[cl]])] = True
+    with_core[0] = False
+    c = with_core[bl]
+    del cl, bl, h
+    if not c.any():
+        return empty, empty.copy(), info
+    near = ndi.binary_dilation(c, structure=_ball(_mm_to_vox(s.metal_reach_mm, spacing)))
+    edge = near & (hu[box] >= s.metal_edge_hu)
+    lab, n = ndi.label(edge, np.ones((3, 3, 3), bool))
+    if n == 0:
+        return empty, empty.copy(), info
+    has_core = np.zeros(n + 1, bool)
+    has_core[np.unique(lab[c])] = True
+    keep = has_core.copy()
+    keep[0] = False
+    # how deep under the skin each piece sits (median), from the body outline: measured
+    # in a box wide enough that skin nearer than metal_skin_mm is always inside it
+    pad = int(np.ceil(2 * s.metal_skin_mm / min(spacing))) + 1
+    wide = tuple(slice(max(0, b.start - pad), min(dim, b.stop + pad)) for b, dim in zip(box, hu.shape))
+    depth = ndi.distance_transform_edt(np.pad(body[wide], 1, constant_values=True), sampling=spacing)[1:-1, 1:-1, 1:-1]
+    depth = depth[tuple(slice(b.start - w.start, b.stop - w.start) for b, w in zip(box, wide))]
+    idx = np.arange(n + 1)
+    deep = np.zeros(n + 1)
+    if keep.any():
+        deep[idx[keep]] = ndi.median(depth, lab, idx[keep])
+    inside_ids = keep & (deep >= s.metal_skin_mm)
+    skin_ids = keep & ~inside_ids
+    inside, on_skin = empty, empty.copy()
+    inside[box] = inside_ids[lab]
+    on_skin[box] = skin_ids[lab]
+    return inside, on_skin, info
+
+
+def _metal_left_out(metal, dropped, blood, spacing, info, log):
+    """Metal-bright pieces that sit mostly (half or more) within METAL_DYE_MM of
+    bone left out of the model go with it: in blood left out for contrast dye they
+    are dye at its densest, not metal; in a left-out shoulder or arm, they are part
+    of it. Returns (metal kept, info)."""
+    vox_ml = float(np.prod(spacing)) / 1000.0
+    lab, n = ndi.label(metal, np.ones((3, 3, 3), bool))
+    idx = np.arange(1, n + 1)
+    size = np.bincount(lab.ravel(), minlength=n + 1)[1:]
+    gone = np.zeros(n + 1, bool)
+    groups = [("with_shoulders_ml", dropped)] if blood is None else \
+        [("with_dye_ml", blood), ("with_shoulders_ml", dropped & ~blood)]
+    for key, region in groups:
+        if not region.any():
+            continue
+        near = _grow(region, METAL_DYE_MM, spacing)
+        share = ndi.sum(near, lab, idx) / np.maximum(size, 1)
+        hit = np.zeros(n + 1, bool)
+        hit[1:] = (share >= 0.5) & ~gone[1:]
+        if hit.any():
+            ml = float(np.isin(lab, idx[hit[1:]]).sum() * vox_ml)
+            info[key] = round(info.get(key, 0.0) + ml, 2)
+            gone |= hit
+            log("Left out " + (f"{ml:.2f} ml of metal-bright contrast dye (where it is densest, in the blood "
+                               "left out)" if key == "with_dye_ml" else
+                               f"{ml:.2f} ml of metal in the shoulders or arms left out"))
+    if gone.any():
+        metal = metal & ~gone[lab]
+    return metal, info
+
+
+def fill_in_metal(hu: np.ndarray, metal: np.ndarray, spacing, halo_mm: float) -> np.ndarray:
+    """A copy of the scan with the metal filled in from the nearest voxel at least
+    halo_mm away from it: a screw in a vertebra takes the bone's value, a plate lying
+    on soft tissue takes the soft tissue's. Within halo_mm of the metal, a voxel keeps
+    the lower of its own value and that one: the metal's glow only ever brightens, and
+    this way bone is never copied out into the tissue beside it. Bone and cartilage
+    are then looked for on this copy, so the glow doesn't turn into a shell of false
+    bone around the metal. Each piece is done in its own small box, so this is quick."""
+    out = hu.copy()
+    grow = _mm_to_vox(halo_mm, spacing)
+    lab, n = ndi.label(metal, np.ones((3, 3, 3), bool))
+    pad = int(np.ceil(grow.max())) + 3
+    for sl in ndi.find_objects(lab):
+        box = tuple(slice(max(0, a.start - pad), min(dim, a.stop + pad)) for a, dim in zip(sl, hu.shape))
+        m = ndi.binary_dilation(metal[box], structure=_ball(grow)) if halo_mm > 0 else metal[box]
+        if m.all():
+            continue
+        near = ndi.distance_transform_edt(m, sampling=spacing, return_distances=False, return_indices=True)
+        sub, raw = out[box], hu[box]
+        fill = raw[tuple(i[m] for i in near)]
+        own = metal[box][m]
+        sub[m] = np.where(own, fill, np.minimum(raw[m], fill))
+    return out
 
 
 def _ball(radius_vox: np.ndarray) -> np.ndarray:
@@ -1615,7 +1759,28 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
     show = peek or (lambda **k: None)
     step(0.0, "Smoothing out scan noise")
     body = body_mask(hu)
-    med = ndi.median_filter(hu, size=3) if s.denoise else hu
+    vox_ml = np.prod(spacing) / 1000.0
+    metal = np.zeros(hu.shape, bool)
+    metal_info = {"can_find": False, "scan_max_hu": None, "skin_ml": 0.0, "with_dye_ml": 0.0,
+                  "with_shoulders_ml": 0.0}
+    src = hu
+    if s.find_metal:
+        step(0.01, "Looking for metal")
+        metal, skin, info = metal_mask(hu, body, spacing, s)
+        metal_info.update(info)
+        if not info["can_find"]:
+            log(f"The brightest value in this scan is {info['scan_max_hu']:.0f} HU, too low to tell metal "
+                "from bone: no metal looked for")
+        if skin.any():
+            metal_info["skin_ml"] = round(float(skin.sum() * vox_ml), 2)
+            log(f"Left out metal at the skin or outside the body ({metal_info['skin_ml']:.2f} ml): "
+                "probably ECG leads or pads, cables or jewellery")
+        if metal.any() or skin.any():
+            # bone and cartilage are looked for with the metal (and its glow) filled in
+            src = fill_in_metal(hu, metal | skin, spacing, s.metal_halo_mm)
+        del skin
+    med = ndi.median_filter(src, size=3) if s.denoise else src
+    del src
     hu_b = denoise(med, spacing, s.smooth_mm, median=False)
     hu_t, blur = None, None
     if s.bone_low_hu > 0:
@@ -1639,15 +1804,16 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
                      fixes=fixes)
     del hu_t
     show(bone=bone)
-    vox_ml = np.prod(spacing) / 1000.0
     left_out = {"shoulders_ml": 0.0, "dye_ml": 0.0, "contrast_ml": 0.0}
     dropped = np.zeros_like(bone)        # bone left out of the model (still kept out of the cartilage)
+    contrast_found = None                # blood made bright by contrast dye, if any
     if s.contrast_min_mm > 0:
         step(0.3, "Checking for contrast dye in the heart and blood vessels")
         blood = contrast_blood(bone, med, lungs, spacing, s, noise=estimate_noise(med, body, spacing), log=log)
         if blood.any():
             bone &= ~blood
             dropped |= blood
+            contrast_found = blood
             left_out["contrast_ml"] = round(float(blood.sum() * vox_ml), 1)
         del blood
         show(bone=bone)
@@ -1661,6 +1827,10 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
             log(f"Left out the shoulder blades, collar bones and arm bones ({left_out['shoulders_ml']:.0f} ml)")
         del sh
     show(bone=bone)
+    if metal.any() and dropped.any():
+        metal, metal_info = _metal_left_out(metal, dropped, contrast_found, spacing, metal_info, log)
+    dye_scan = contrast_found is not None
+    contrast_found = None
     # Average cartilage only with lean soft tissue: bright bone, or dark fat and lung
     # next to it, would otherwise pull its brightness up or down.
     step(0.37, "Finding cartilage")
@@ -1796,9 +1966,17 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
         discs &= ~calc
         show(bone=bone, cartilage=cart, discs=discs, calcium=calc)
         log(f"Found {ndi.label(calc)[1]} calcium spot(s), {calc.sum() * np.prod(spacing) / 1000:.2f} ml")
+    if metal.any():
+        # metal is its own part: never bone, cartilage, disc or calcium (where it was
+        # filled in from the bone around it, the bone mask covers it)
+        bone &= ~metal
+        cart &= ~metal
+        discs &= ~metal
+        calc &= ~metal
+        show(bone=bone, cartilage=cart, discs=discs, calcium=calc, metal=metal)
     if z_range is not None:
         lo, hi = z_range
-        for m in (bone, cart, discs, calc):
+        for m in (bone, cart, discs, calc, metal):
             m[:lo] = False
             m[hi:] = False
         bone = _remove_small(bone, s.min_bone_ml, spacing)
@@ -1810,6 +1988,14 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
     step(0.98, "Checking for loose pieces")
     loose = repair.loose_pieces(cart, bone, spacing)
     warnings = scan_warnings(grain, float(cart.sum() * vox_ml), description)
+    metal_info["pieces"] = int(ndi.label(metal, np.ones((3, 3, 3), bool))[1]) if metal.any() else 0
+    metal_info["ml"] = round(float(metal.sum() * vox_ml), 2)
+    if metal_info["pieces"]:
+        log(f"Found {metal_info['pieces']} metal piece(s), {metal_info['ml']:.2f} ml")
+        warnings += metal_warnings(dye_scan)
+    elif metal_info.get("clipped"):
+        warnings.append(f"This scan stores nothing brighter than {metal_info['scan_max_hu']:.0f} HU, so metal "
+                        "(screws, plates, wires) can't be told apart from bone here: any metal shows as bone.")
     for w in warnings:
         log("Warning: " + w)
     # Keep a mark only where the fix's tissue is still there: later steps (dye, discs,
@@ -1818,7 +2004,8 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
     kind = fixes & FIX_KIND
     fixes[((kind == FIX_JOINED) & ~cart) | ((kind != FIX_JOINED) & ~bone)] = 0
     del kind
-    return {"bone": bone, "cartilage": cart, "discs": discs, "calcium": calc, "body": body, "fixes": fixes,
+    return {"bone": bone, "cartilage": cart, "discs": discs, "calcium": calc, "metal": metal, "metal_info": metal_info,
+            "body": body, "fixes": fixes,
             "repairs": repairs, "cartilage_gaps_open": gaps_open,
             # where one vertebra meets the next (see spine.find_joints), and places on the spine worth a look
             "spine_joints": joints, "spine_notes": spine_notes, "loose_cartilage": loose, "left_out": left_out, "warnings": warnings,
@@ -1828,6 +2015,19 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
 
 SOFT_SERIES_HINT = ("If the scan came with other series, open the soft-tissue one instead (often named CHEST, "
                     "STANDARD, SOFT TISSUE, MEDIASTINUM or BODY, not LUNG or BONE).")
+
+
+def metal_warnings(dye_scan: bool) -> list[str]:
+    """What to say whenever metal is found: what the metal does to the scan around
+    it, what can't be found, and on scans with contrast dye, that dye can pass for metal."""
+    out = [f"Metal was found (grey in the model). Metal makes streaks on CT, so bone, cartilage and discs "
+           f"within about {METAL_STREAK_MM / 10:.0f} cm of it can come out with false holes or extra bits. "
+           "Check that area on the slices. " + METAL_NOTE]
+    if dye_scan:
+        out.append("This scan has contrast dye in the blood. Where the dye goes in (arm and neck veins), it can be "
+                   "as bright as metal, so a grey metal part there may be dye. Check it on the slices, and delete "
+                   "it with Delete piece if it is.")
+    return out
 
 
 def scan_warnings(grain_hu: float, cart_ml: float, description: str = "") -> list[str]:

@@ -264,6 +264,12 @@ def tissue_meshes(masks, spacing, smooth=15, progress=None):
     if progress:
         progress("Making the calcium surface")
     parts["calcium"] = mask_to_mesh(masks["calcium"], spacing, min(smooth, 5), min_piece_ml=0.0)
+    if masks.get("metal") is not None and masks["metal"].any():
+        # metal stands alone like calcium (a screw in bone is printed as its own part); only
+        # light smoothing, so screws and wires keep their shape
+        if progress:
+            progress("Making the metal surface")
+        parts["metal"] = mask_to_mesh(masks["metal"], spacing, min(smooth, 5), min_piece_ml=0.0)
     return parts
 
 
@@ -290,6 +296,8 @@ def print_meshes(masks, spacing, scale=1.0, smooth=15, progress=None):
         # Concatenating closed meshes doubles every internal wall. Extract the
         # outside of the labelled voxels instead, without filling real gaps.
         union = masks["bone"] | masks["cartilage"] | masks["calcium"]
+        if masks.get("metal") is not None:
+            union |= masks["metal"]
         surface = joined_meshes({"all_parts": union}, spacing, smooth,
                                 min_piece_ml={"all_parts": 0.03 if smooth else 0})
         del union

@@ -20,7 +20,7 @@ async function api(path, body) {
 }
 
 // ---------- state ----------
-const COLORS = { 1: [79, 163, 255], 2: [242, 201, 76], 3: [242, 153, 74], 4: [224, 49, 49],
+const COLORS = { 1: [79, 163, 255], 2: [242, 201, 76], 3: [242, 153, 74], 4: [224, 49, 49], 5: [236, 72, 153],
   // what the automatic fixes added, when "show automatic fixes" is ticked (10 + the fix's code):
   // filled insides of bones, bone joined across a gap, cartilage joined across a gap, sealed rib ends
   11: [168, 85, 247], 12: [34, 197, 94], 13: [34, 197, 94], 14: [0, 229, 192] };
@@ -317,6 +317,9 @@ async function afterJob(s) {
     if (out.shoulders_ml > 0) gone.push("the shoulder blades, collar bones and arms");
     if (out.contrast_ml > 0) gone.push(`blood made bright by contrast dye (heart and big blood vessels, ${Math.round(out.contrast_ml)} ml)`);
     if (out.dye_ml > 0) gone.push("contrast dye in the bowel");
+    const metal = x.metal || {};
+    if (metal.skin_ml > 0) gone.push("metal at the skin (such as ECG leads)");
+    if (metal.with_dye_ml > 0) gone.push("contrast dye as bright as metal");
     const joins = (x.cartilage_joins || []).length, open = (x.cartilage_gaps_open || []).length;
     const boneJoins = (x.bone_joins || []).length;
     const marks = (joins ? ` ${joins} cartilage gap(s) were joined (blue balls in 3D).` : "") +
@@ -328,7 +331,8 @@ async function afterJob(s) {
       (thinDiscs ? `, ${thinDiscs} of them with a disc too thin to show as a gap (drawn from its dark line on the scan)` : "") + "." : "") +
       ((x.spine_notes || []).length ? " On the spine, worth a look: " + x.spine_notes.join(" ") : "");
     setModelPick();
-    st.summary = `Found ${x.discs ?? 0} spinal discs and ${x.calcium_spots ?? 0} possible calcium spot(s), and repaired ${gaps} gaps.` + marks +
+    const metalText = metal.pieces ? `, ${metal.pieces} metal piece(s) (pink on the slices, grey in 3D)` : "";
+    st.summary = `Found ${x.discs ?? 0} spinal discs, ${x.calcium_spots ?? 0} possible calcium spot(s)${metalText}, and repaired ${gaps} gaps.` + marks +
       spineNote + (gone.length ? ` Left out ${gone.join(" and ")}.` : "") + (x.chest_only ? " Kept the chest height." : "");
     setLog(st.summary + " Check the slices and touch up anything that's off.");
     showNotice(x.warnings || []);
@@ -353,7 +357,7 @@ async function afterJob(s) {
     setLog((s.result && s.result.model === "found" ? "Saved the model as found, before the automatic fixes. " : "") +
            (s.result && s.result.turned_down && s.result.turned_down.length
              ? "Saved with some automatic fixes turned down (" + s.result.turned_down.join(", ") + "). " : "") +
-           "Saved print_model.3mf (ribs, spine, cartilage and calcium as separate coloured parts for your slicer), " +
+           "Saved print_model.3mf (ribs, spine, cartilage, calcium and any metal as separate coloured parts for your slicer), " +
            "the STL files and viewer.html in a new folder of their own: " + (s.result ? s.result.folder : "inside the chosen folder") + ".");
   }
   enable();
@@ -608,7 +612,7 @@ if (typeof ResizeObserver !== "undefined") new ResizeObserver(redrawAll).observe
 // ---------- deleting separate bones (click a slice or the 3D model with "Delete piece") ----------
 function pieceName(name, ml) {
   const what = { spine: "the spine", vertebra: "this vertebra", bone: "this bone", cartilage: "this piece of cartilage", disc: "this disc",
-    calcium: "this calcium spot" }[name] || "this piece";
+    calcium: "this calcium spot", metal: "this metal piece" }[name] || "this piece";
   return `${what} (${ml < 1 ? ml.toFixed(2) : ml.toFixed(0)} ml)`;
 }
 function bigQuestion(r) {
@@ -646,6 +650,9 @@ async function show3d(r, keepCamera) {
   const marks = viewer3d.parts.filter(p => MARK_NAMES.includes(p.name));
   $("#btnMarks").hidden = !marks.length;
   $("#btnMarks").classList.toggle("on", marks.some(p => p.visible));
+  const metal = viewer3d.parts.find(p => p.name === "metal");
+  $("#btnMetal").hidden = !metal;
+  $("#btnMetal").classList.toggle("on", !!(metal && metal.visible));
   pieces3d = { gen: r.gen ?? -1, names: r.names || [], ml: r.ml || [], sliceMap: r.slice_map };
 }
 function hover3d(e) {
@@ -709,8 +716,9 @@ $("#btnLasso").onclick = () => {
 };
 
 // ---------- lasso: draw a loop on the 3D model, remove everything of one kind inside it ----------
-const LASSO_KIND = { "1": ["bone", "spine", "vertebra"], "2": ["cartilage"], "3": ["disc"], "4": ["calcium"] };
-const LASSO_WORDS = { "2": "cartilage", "1": "bone", "1,2": "bone and cartilage", "1,2,3,4": "bone, cartilage, discs and calcium" };
+const LASSO_KIND = { "1": ["bone", "spine", "vertebra"], "2": ["cartilage"], "3": ["disc"], "4": ["calcium"], "5": ["metal"] };
+const LASSO_WORDS = { "2": "cartilage", "1": "bone", "1,2": "bone and cartilage", "5": "metal",
+  "1,2,3,4,5": "bone, cartilage, discs, calcium and metal" };
 let loopPts = null;
 function drawLoop() {
   const cv = $("#c3dLoop"), dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -730,6 +738,7 @@ function lassoKeep(labels) {
     const n = pieces3d.names[id];
     if (n) return names.has(n);
     return ((part === "bone" || part === "spine") && names.has("bone")) || (part === "calcium" && names.has("calcium")) ||
+      (part === "metal" && names.has("metal")) ||
       (part === "cartilage" && (names.has("cartilage") || names.has("disc")));
   };
 }
@@ -919,7 +928,7 @@ $("#window").onchange = refreshAll;
 const findSettings = () => ({ settings: {
   bone_hu: +$("#s_bone").value, cart_lo_hu: +$("#s_cart").value,
   calc_hu: +$("#s_calc").value, calc_peak_hu: +$("#s_calc").value + 100,
-  find_discs: $("#c_discs").checked, find_calcium: $("#c_calc").checked,
+  find_discs: $("#c_discs").checked, find_calcium: $("#c_calc").checked, find_metal: $("#c_metal").checked,
   keep_shoulders: $("#c_shoulders").checked, join_cart_gaps: $("#c_join").checked } });
 $("#btnFind").onclick = () => { chain = [["preview", {}]]; st.goView = true; start("find", findSettings); };
 async function undo() {
@@ -964,6 +973,13 @@ $("#btnMarks").onclick = () => {
   const show = !marks.some(p => p.visible);
   for (const p of marks) p.visible = show;
   $("#btnMarks").classList.toggle("on", show); viewer3d && viewer3d.draw();
+};
+// show or hide the metal in the 3D model: for looking only, the print files keep it
+$("#btnMetal").onclick = () => {
+  const metal = viewer3d ? viewer3d.parts.find(p => p.name === "metal") : null;
+  if (!metal) return;
+  metal.visible = !metal.visible;
+  $("#btnMetal").classList.toggle("on", metal.visible); viewer3d.draw();
 };
 $("#btnExport").onclick = async () => {
   const folder = await chooseFolder("Choose where to save the print files (each export gets a new folder inside it)");

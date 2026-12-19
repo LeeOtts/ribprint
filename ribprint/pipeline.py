@@ -6,6 +6,7 @@ Output files (all in millimetres, lined up with each other for multi-colour prin
   spine.stl       the spine: vertebrae with their arches and processes                -> ivory
   cartilage.stl   costal cartilage AND spinal discs, printed in the same material     -> translucent yellow
   calcium.stl     calcium buildup found inside cartilage or discs                      -> red
+  metal.stl       metal implants: screws, plates, rods, wires, clips (if any)          -> grey
   all_parts.stl   everything together, for a one-colour print
   print_model.3mf all of the above in one file, as separate named, coloured parts lined up in
                   place: open it in Bambu Studio / OrcaSlicer / PrusaSlicer / Cura and give each
@@ -82,9 +83,10 @@ def convert(scan_path: str, out_dir: str, region: str = "chest",
     n_discs = int(ndi.label(masks["discs"], np.ones((3, 3, 3), bool))[1])   # a tilted thin disc steps from slice to slice
     n_calc = int(ndi.label(masks["calcium"])[1])
     calc_ml = float(masks["calcium"].sum() * np.prod(spacing) / 1000)
+    metal_info = masks.pop("metal_info", {})
     soft = masks.pop("cartilage") | masks.pop("discs")
     placed, single = meshlib.print_meshes(
-        {"bone": masks.pop("bone"), "cartilage": soft, "calcium": masks.pop("calcium")},
+        {"bone": masks.pop("bone"), "cartilage": soft, "calcium": masks.pop("calcium"), "metal": masks.pop("metal")},
         spacing, scale, smooth_iters, progress=log)
     del soft
 
@@ -98,6 +100,10 @@ def convert(scan_path: str, out_dir: str, region: str = "chest",
         "vertebra_joints": masks.get("spine_joints", []),
         "spine_notes": [n["text"] for n in masks.get("spine_notes", [])],
         "calcium_spots_found": n_calc, "calcium_ml": round(calc_ml, 2),
+        # metal found (screws, plates, wires...), and metal left out: at the skin (ECG leads),
+        # metal-bright contrast dye in the blood, in left-out shoulders and arms
+        "metal": metal_info,
+        **({"metal_note": seg.METAL_NOTE} if metal_info.get("pieces") else {}),
         "gaps_repaired": {k: len(v) for k, v in masks["repairs"].items()},
         # places to check against the slices: a join can hide a real separation, and an
         # open gap can be faint cartilage the rules missed (voxel numbers are z, y, x)
@@ -116,6 +122,8 @@ def convert(scan_path: str, out_dir: str, region: str = "chest",
     if masks.get("spine_joints"):
         log(f"Joints between vertebrae found: {len(masks['spine_joints'])} (the spine is saved as spine.stl)")
     log(f"Calcium spots found: {n_calc} ({calc_ml:.2f} ml)" + ("  -> calcium.stl" if n_calc else ""))
+    if metal_info.get("pieces"):
+        log(f"Metal pieces found: {metal_info['pieces']} ({metal_info['ml']:.2f} ml)  -> metal.stl")
     meshlib.save_stls(placed, single, out_dir, report, log)
     from . import threemf
     if threemf.usable(placed):
@@ -125,9 +133,7 @@ def convert(scan_path: str, out_dir: str, region: str = "chest",
         log("Saved print_model.3mf with " + ", ".join(placed))
     if make_viewer and placed:
         from . import viewer
-        note = (f"{n_discs} spinal discs and {n_calc} possible calcium spot(s) found. Suggested print colours: "
-                "bone and spine ivory, cartilage and discs translucent yellow, calcium red. The colours are print "
-                "materials: they can't show an injury or healing.")
+        note = viewer.colours_note(n_discs, n_calc, "metal" in placed)
         if report["spine_notes"]:
             note += " On the spine, worth a look: " + " ".join(report["spine_notes"])
         report["viewer_faces"] = viewer.build_viewer(placed, os.path.join(out_dir, "viewer.html"),
