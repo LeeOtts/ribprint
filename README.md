@@ -134,7 +134,7 @@ Checked in Bambu Studio 2.9, OrcaSlicer 2.5, PrusaSlicer 2.7 and UltiMaker Cura 
 
 ribprint is free and always runs on your own computer. If you don't have a 3D printer,
 you can send your `print_model.3mf` (and, if you like, `report.json`) to [Lotsof3D](https://lotsof3d.com/ribprint) to have
-it printed in several colours and posted to you. After an export, the app shows a
+it printed in several colours and shipped to you. After an export, the app shows a
 **Reveal export folder** button to find those files, and an optional link that opens
 Lotsof3D's print request page in your web browser. Nothing is uploaded by ribprint: you
 choose whether to attach the files on that page.
