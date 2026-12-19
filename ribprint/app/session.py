@@ -101,6 +101,7 @@ class Session:
         self._screen = None       # where the 3D preview draws the voxels (for the lasso)
         self.history = []         # what was done to the model, in order (see note())
         self.last_report = None   # report.json of the last export, for a troubleshooting report
+        self.last_export_dir = None   # folder of the last export of this scan ("Reveal export folder")
         self.live = None          # while finding tissues: what's been found so far, {label: weakref to mask}
         self._stop = threading.Event()
         self.job = self._new_job("", False)
@@ -281,6 +282,7 @@ class Session:
                 self.extra = {}
                 self.history = []
                 self.last_report = None   # the last export was of another scan
+                self.last_export_dir = None
                 self.note("opened a scan", slices=int(scan.hu.shape[0]))
             tlog.logger.info("Scan: " + json.dumps(scan_facts(scan, folder, series_uid)))
             self.log(f"Loaded {scan.modality} scan: {scan.hu.shape[0]} slices, "
@@ -1086,6 +1088,7 @@ class Session:
         after the title and the date and time, so exports never mix or overwrite."""
         def work():
             tlog.private(where, "folder")
+            self.last_export_dir = None   # until this export is saved in full
             self.log("Building full-detail print files…")
             self.progress(0.0, "Making the bone and cartilage surfaces")
             # all the surfaces first: if this fails, no empty export folder is left behind
@@ -1138,6 +1141,7 @@ class Session:
             with open(os.path.join(out_dir, "report.json"), "w") as f:
                 json.dump(report, f, indent=2, default=float)
             self.last_report = report
+            self.last_export_dir = out_dir
             tlog.logger.info("Print files: " + json.dumps(
                 {"files": sorted(os.listdir(out_dir)), "parts": report["parts"]}, default=float))
             self.note("exported the print files", scale=float(scale), model=self.model,

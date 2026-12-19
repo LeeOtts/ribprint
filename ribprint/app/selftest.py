@@ -276,6 +276,9 @@ def run(report_path: str | None = None) -> int:
             status = json.loads(urllib.request.urlopen(req, timeout=10).read())
             assert b"ribprint" in page.lower() and len(core) > 1000 and "busy" in status
             assert b'id="work"' in page and "progress" in status, "progress box missing"
+            assert b'id="btnReveal"' in page and b'id="btnPrintService"' in page, "export buttons missing"
+            req = urllib.request.Request(base + "/api/print_service", headers={"X-Ribprint-Key": app.token})
+            assert "available" in json.loads(urllib.request.urlopen(req, timeout=10).read())
             req = urllib.request.Request(base + "/api/stop", data=b"{}", method="POST",
                                          headers={"X-Ribprint-Key": app.token, "Content-Type": "application/json"})
             assert json.loads(urllib.request.urlopen(req, timeout=10).read()) == {"stopping": False}

@@ -125,6 +125,20 @@ or print the bone and the cartilage separately from the STLs.
 
 Checked in Bambu Studio 2.9, OrcaSlicer 2.5, PrusaSlicer 2.7 and UltiMaker Cura 5.14.
 
+### No 3D printer?
+
+ribprint is free and always runs on your own computer. If you don't have a 3D printer,
+you can send your `print_model.3mf` (and, if you like, `report.json`) to Lotsof3D to have
+it printed in several colours and posted to you. After an export, the app shows a
+**Reveal export folder** button to find those files, and an optional link that opens
+Lotsof3D's print request page in your web browser. Nothing is uploaded by ribprint: you
+choose whether to attach the files on that page.
+
+**Only send the exported model files. Never send your CT scan (DICOM files or the
+`.nrrd`, `.nii.gz` or `.mha` file).** The model files hold no patient details from the scan
+(only the title you typed in the app, so leave your name out of it if you'd rather), but
+the scan itself does.
+
 ## What it fixes automatically
 
 - **Holes from scan noise** in vertebrae and ribs: the soft inside of bones is

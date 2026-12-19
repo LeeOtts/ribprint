@@ -296,6 +296,8 @@ async function waitForJob() {
   setBusy(false);
 }
 async function start(path, body) {
+  // a new scan, search or export: the last export's buttons go until a new export is saved in full
+  if (path === "open" || path === "find" || path === "export") $("#exportDone").hidden = true;
   showWork({ task: TASK_OF[path] || path, progress: [null, "Starting…"], elapsed: 0, can_stop: false });
   setBusy(true);
   try { await api(path, typeof body === "function" ? body() : body); } catch (e) {
@@ -359,9 +361,37 @@ async function afterJob(s) {
              ? "Saved with some automatic fixes turned down (" + s.result.turned_down.join(", ") + "). " : "") +
            "Saved print_model.3mf (ribs, spine, cartilage, calcium and any metal as separate coloured parts for your slicer), " +
            "the STL files and viewer.html in a new folder of their own: " + (s.result ? s.result.folder : "inside the chosen folder") + ".");
+    showExportDone(res);
   }
   enable();
 }
+
+// ---------- after an export: reveal the folder, and an optional print service link ----------
+// The link only opens the service's page in the web browser (the address is set in
+// ribprint/links.py; nothing is added to it). Nothing is uploaded: people choose on
+// that page whether to attach print_model.3mf and report.json. Never the scan.
+let printService = { available: false };
+api("print_service").then(r => { printService = r || printService; }).catch(() => {});
+function showExportDone(res) {
+  const files = res.files || [];
+  if (!res.folder || !files.length) { $("#exportDone").hidden = true; return; }
+  const has3mf = files.includes("print_model.3mf");
+  $("#exportDoneText").textContent = has3mf
+    ? "Print files saved in a new folder: print_model.3mf for your slicer, plus report.json, the STLs and viewer.html."
+    : "Print files saved in a new folder (the STLs and viewer.html).";
+  $("#printService").hidden = !(has3mf && printService.available);
+  $("#exportDone").hidden = false;
+}
+$("#btnReveal").onclick = () => {
+  api("reveal_export", {}).then(r => {
+    if (!r.opened) setLog("Couldn't open the export folder. It's the folder named in the message above, inside the folder you chose.", true);
+  }).catch(() => {});
+};
+$("#btnPrintService").onclick = () => {
+  api("open_print_service", {}).then(r => {
+    if (!r.opened) setLog("Couldn't open the web browser for the print request page.", true);
+  }).catch(() => {});
+};
 
 // ---------- warnings about the scan (a yellow box over the views until dismissed) ----------
 function showNotice(list) {

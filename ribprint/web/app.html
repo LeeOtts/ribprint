@@ -131,6 +131,17 @@
         </details>
       </div>
       <button id="btnExport" class="primary wide" disabled>Export print files…</button>
+      <div id="exportDone" hidden role="status">
+        <p class="hint" id="exportDoneText">Print files saved in a new folder.</p>
+        <button id="btnReveal" class="wide" title="Show the folder with print_model.3mf, report.json and the other print files">Reveal export folder</button>
+        <div id="printService" hidden>
+          <p class="psHead">Don't have a 3D printer?</p>
+          <button id="btnPrintService" class="linkish" title="Opens a web page in your browser">Get this printed by Lotsof3D →</button>
+          <p class="hint">Opens Lotsof3D's print request page in your browser. Nothing is uploaded automatically: you
+            choose whether to attach your print_model.3mf (and optional report.json). No scan data or patient details
+            leave your computer: the file holds the model and the title you typed above. Never attach the scan itself.</p>
+        </div>
+      </div>
       <button id="btnAnon" class="wide" disabled>Save scan copy without patient details…</button>
       <button id="btnLog" class="wide" title="A text file listing every step (open, find, paint, erase, delete, undo) with sizes and slice numbers, no patient details. Share it when reporting a problem.">Save a log of what was done…</button>
       <button id="btnReport" class="wide" title="Everything needed to look into a problem (this computer, what was done, timings, errors), with no scan, pictures or patient details. You see all of it before it is copied or saved.">Troubleshooting report…</button>

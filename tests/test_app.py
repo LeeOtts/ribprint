@@ -264,6 +264,7 @@ def test_app_flow():
         out2 = s.job["result"]["folder"]
         assert out2 != out and sorted(os.listdir(where)) == sorted(map(os.path.basename, (out, out2)))
         assert os.path.isfile(os.path.join(out, "print_model.3mf"))   # the first export is untouched
+        assert s.last_export_dir == out2      # "Reveal export folder" shows the newest export
         bone2 = read_3mf(os.path.join(out2, "print_model.3mf"))["parts"]["Bone"]
         after = trimesh.Trimesh(bone2["v"], bone2["f"]).volume
         assert len(bone2["f"]) < len(bone["f"])
@@ -1321,6 +1322,87 @@ def tlog_name():
     return tlog.LOG_NAME
 
 
+def test_print_service_link_and_reveal_folder():
+    """After an export: "Reveal export folder" opens only the folder the app saved to
+    (never a path from the page), and the optional "Get this printed" link opens
+    links.PRINT_SERVICE_URL in the web browser exactly as written: nothing added to it
+    (no file names, folders, scan details or version), no other request made, and
+    hidden while no plain https address is set."""
+    import socket
+    import subprocess
+    import urllib.request
+    import webbrowser
+    from ribprint import links
+    from ribprint.app import server as srv
+
+    good = "https://example.com/print-request"
+    for bad in ("", "http://example.com/x", "https://example.com/x?from=ribprint", "https://example.com/#a",
+                "https://user@example.com/", "javascript:alert(1)", "file:///etc/passwd", "https:///x"):
+        links.PRINT_SERVICE_URL = bad
+        assert links.print_service_url() == "", bad
+    links.PRINT_SERVICE_URL = good
+    assert links.print_service_url() == good
+
+    opened, launched, outside = [], [], []
+    real = (webbrowser.open, subprocess.Popen, socket.socket.connect, getattr(os, "startfile", None))
+
+    def watch_connect(sock, addr):    # any connection the app makes other than to itself
+        if not (isinstance(addr, tuple) and addr[0] in ("127.0.0.1", "localhost", "::1")):
+            outside.append(addr)
+        return real[2](sock, addr)
+    webbrowser.open = lambda u, *a, **k: opened.append(u) or True
+    subprocess.Popen = lambda cmd, *a, **k: launched.append(list(cmd))
+    os.startfile = lambda p, *a, **k: launched.append([p])
+    socket.socket.connect = watch_connect
+    app = srv.App()
+    httpd, url = srv.start(app, 0)
+    base, key = url.split("/?")[0], app.token
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            assert _api(base, key, "reveal_export", {}) == {"opened": False}     # nothing exported yet
+            assert not launched
+            out = os.path.join(tmp, "Test 2026-12-19 10-00")
+            os.makedirs(out)
+            open(os.path.join(out, "print_model.3mf"), "wb").close()
+            app.session.last_export_dir = out
+            # a folder sent by the page is never used: only the app's own export folder
+            assert _api(base, key, "reveal_export", {"folder": tmp})["opened"]
+            assert len(launched) == 1 and any(out in a for a in launched[0]), launched
+            assert not any(a == tmp for a in launched[0])
+
+            assert _api(base, key, "print_service")["available"]
+            r = _api(base, key, "open_print_service", {"folder": out, "title": "Jane Testpatient",
+                                                       "url": "https://evil.example/"})
+            assert r == {"opened": True} and opened == [good], opened   # exactly the set address
+            links.PRINT_SERVICE_URL = good + "?scan=1"                     # odd address: not opened at all
+            assert not _api(base, key, "print_service")["available"]
+            assert _api(base, key, "open_print_service", {}) == {"opened": False} and opened == [good]
+            links.PRINT_SERVICE_URL = ""                                   # not set: link hidden, nothing opened
+            assert _api(base, key, "print_service") == {"available": False, "name": links.PRINT_SERVICE_NAME}
+            assert _api(base, key, "open_print_service", {}) == {"opened": False} and opened == [good]
+            assert not outside, outside                                    # no request left this computer
+    finally:
+        httpd.shutdown()
+        webbrowser.open, subprocess.Popen, socket.socket.connect = real[:3]
+        if real[3] is None:
+            del os.startfile
+        else:
+            os.startfile = real[3]
+        links.PRINT_SERVICE_URL = ""
+    # the page asks the app to open the link with an empty request (nothing to add to it),
+    # shows the buttons only after an export, and keeps the link out of the way
+    page = (srv.WEB / "app.html").read_text(encoding="utf-8")
+    js = (srv.WEB / "app.js").read_text(encoding="utf-8")
+    for el in ('id="exportDone" hidden', 'id="btnReveal"', 'id="printService" hidden', 'id="btnPrintService"',
+               "Don't have a 3D printer?", "Get this printed by Lotsof3D", "Nothing is uploaded automatically"):
+        assert el in page, el
+    assert page.index('id="btnExport"') < page.index('id="exportDone"')
+    assert 'api("open_print_service", {})' in js and 'api("reveal_export", {})' in js
+    assert "window.open" not in js and "location.href =" not in js
+    with open(os.path.join(os.path.dirname(HERE), "ribprint", "links.py"), encoding="utf-8") as f:
+        assert "PRINT_SERVICE_URL = " in f.read()
+
+
 if __name__ == "__main__":
     t = time.time()
     test_scrub_paths_and_ids()
@@ -1345,6 +1427,7 @@ if __name__ == "__main__":
     test_open_nrrd_file()
     test_theme_setting_is_remembered()
     test_update_check()
+    test_print_service_link_and_reveal_folder()
     test_preview_keeps_true_thickness()
     print(f"App test passed ({time.time() - t:.0f}s)")
 

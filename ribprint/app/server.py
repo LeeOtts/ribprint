@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .. import tlog
+from .. import links, tlog
 from . import update_check
 from .session import Busy, Session
 
@@ -119,6 +119,50 @@ class App:
         import webbrowser
         return bool(webbrowser.open(u))
 
+    def open_print_service(self) -> bool:
+        """Open the optional print service's page (links.PRINT_SERVICE_URL) in the web
+        browser, exactly as written there: nothing is added to it and nothing is sent
+        by ribprint itself. The user chooses on that page whether to attach any files."""
+        u = links.print_service_url()
+        if not u:
+            return False
+        tlog.logger.info("Opened the print service page in the web browser")
+        import webbrowser
+        return bool(webbrowser.open(u))
+
+    def reveal_export(self) -> bool:
+        """Show the last export's folder in the computer's file manager (Explorer,
+        Finder or the Linux file manager), with print_model.3mf picked where it can be.
+        Only the folder this app saved to, never a path sent by the page."""
+        folder = self.session.last_export_dir
+        if not folder or not os.path.isdir(folder):
+            return False
+        model = os.path.join(folder, "print_model.3mf")
+        env = dict(os.environ)
+        if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
+            # the packaged Linux app points LD_LIBRARY_PATH at its own libraries, which
+            # can break the file manager: give it the computer's own
+            orig = env.pop("LD_LIBRARY_PATH_ORIG", None)
+            if orig is not None:
+                env["LD_LIBRARY_PATH"] = orig
+            else:
+                env.pop("LD_LIBRARY_PATH", None)
+        try:
+            if sys.platform == "win32":
+                if os.path.isfile(model):
+                    subprocess.Popen(["explorer", "/select,", os.path.normpath(model)])
+                else:
+                    os.startfile(folder)  # noqa: S606 (only our own export folder)
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", model] if os.path.isfile(model) else ["open", folder], env=env)
+            else:
+                subprocess.Popen(["xdg-open", folder], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            tlog.logger.warning("Couldn't open the export folder in the file manager", exc_info=True)
+            return False
+        tlog.logger.info("Showed the export folder in the file manager")
+        return True
+
     # folder or file picker: native dialog in the app window, else a helper process with tkinter
     def pick_folder(self, title="Choose a folder", files=False):
         if self.window is not None:
@@ -203,6 +247,10 @@ def make_handler(app: App):
                     return self._json(load_settings())
                 if u.path == "/api/update":
                     return self._json(app.update_info())
+                if u.path == "/api/print_service":
+                    # the page shows the "Get this printed" link only when an address is set
+                    return self._json({"available": bool(links.print_service_url()),
+                                       "name": links.PRINT_SERVICE_NAME})
                 if u.path == "/api/status":
                     return self._json(S.status())
                 if u.path == "/api/info":
@@ -249,6 +297,10 @@ def make_handler(app: App):
                     return self._json(save_settings(data if isinstance(data, dict) else {}))
                 if p == "/api/open_release":
                     return self._json({"opened": app.open_release_page()})
+                if p == "/api/open_print_service":
+                    return self._json({"opened": app.open_print_service()})
+                if p == "/api/reveal_export":
+                    return self._json({"opened": app.reveal_export()})
                 if p == "/api/pick_folder":
                     res = app.pick_folder(data.get("title", "Choose a folder"), files=bool(data.get("files")))
                     return self._json({"folder": res, "available": res is not None})
