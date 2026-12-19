@@ -619,7 +619,7 @@ def test_gap_marks_show_but_never_print():
         import trimesh
         one = trimesh.load(os.path.join(out, "all_parts.stl"))
         assert one.is_watertight and one.body_count == 2
-        assert "2 separate surfaces" in s.job["result"]["print_warnings"][0]
+        assert "2 separate pieces" in s.job["result"]["print_warnings"][0], s.job["result"]["print_warnings"]
     # the preview knows when the model has changed since it was built, so the page shows it
     # as out of date (and drops its print size) instead of showing it as the model
     assert "size_mm" in s.preview_info
@@ -849,7 +849,7 @@ def test_one_search_two_models():
     import trimesh
     from ribprint import scan_io
     from ribprint.app.session import NO_EDIT, FIX_SHOWN, MODELS, Busy
-    vol = R.build(seed=1, noise_sd=18, shoulders=True)     # has all four kinds of fix
+    vol = R.build(seed=1, noise_sd=18, shoulders=True, fatty_marrow=True)     # has all four kinds of fix
     s = Session()
     s.scan = scan_io.Scan(hu=vol, spacing=(R.SZ, R.SY, R.SX), origin=(0, 0, 0))
     s.edits = np.full(vol.shape, NO_EDIT, np.uint8)
@@ -1164,7 +1164,7 @@ def test_fix_sliders():
     import trimesh
     from ribprint import scan_io
     from ribprint.app.session import NO_EDIT, Busy, TURNED_DOWN_NOTE
-    vol = R.build(seed=1, noise_sd=18, shoulders=True)     # has all four kinds of fix
+    vol = R.build(seed=1, noise_sd=18, shoulders=True, fatty_marrow=True)     # has all four kinds of fix
     s = Session()
     s.scan = scan_io.Scan(hu=vol, spacing=(R.SZ, R.SY, R.SX), origin=(0, 0, 0))
     s.edits = np.full(vol.shape, NO_EDIT, np.uint8)

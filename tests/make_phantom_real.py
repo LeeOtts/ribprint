@@ -46,6 +46,9 @@ with thin_problems also 6 the thin cartilage and 7 the marrow inside the hollow 
 ends (so 6 counts as cartilage and 7 as rib); with shoulders also 8 shoulder blades
 and collar bones, and 9 the dye; with contrast also 10 the dye-filled blood.
 
+build(fatty_marrow=True) makes the marrow of the lowest four vertebral bodies dark and
+fatty (about 30 HU), sealed in by each body's wall: hollows the hole rules leave open.
+
 build(contrast=True) adds IV contrast dye in the blood, as for a scan looking for clots
 in the lungs: the heart's two chambers and the aorta are as bright as bone (380 HU),
 the heart's muscle wall as bright as cartilage, and the aorta runs down the left front
@@ -155,7 +158,7 @@ THIN_SIZE = (5, 8)      # ...this thick and tall (mm)
 
 
 def build(seed=0, noise_sd=25.0, scoliosis_mm=0.0, calcium=True, return_truth=False,
-          real_problems=False, thin_problems=False, shoulders=False, contrast=False):
+          real_problems=False, thin_problems=False, shoulders=False, contrast=False, fatty_marrow=False):
     rng = np.random.default_rng(seed)
     hard = real_problems or thin_problems
     z = np.arange(NZ) * SZ
@@ -213,6 +216,7 @@ def build(seed=0, noise_sd=25.0, scoliosis_mm=0.0, calcium=True, return_truth=Fa
     cart = np.zeros(vol.shape, bool)
     canal = np.zeros(vol.shape, bool)
     rims = np.zeros(vol.shape, bool)     # bony rims at the disc edges (real_problems only)
+    fat_vb = np.zeros(vol.shape, bool)   # vertebral bodies with fatty marrow (fatty_marrow only)
 
     # spine T1-L3, level by level
     for lev in range(15):
@@ -224,6 +228,8 @@ def build(seed=0, noise_sd=25.0, scoliosis_mm=0.0, calcium=True, return_truth=Fa
         slab = np.abs(Z - zc) <= hgt / 2
         vb = slab & ((X - xs) ** 2 + ((Y - ys) / 0.85) ** 2 <= rad ** 2)
         spine |= vb
+        if lev >= 11:
+            fat_vb |= vb
         ring = slab & ((X - xs) ** 2 + (Y - (ys + rad + 9)) ** 2 <= 13 ** 2)
         hole = slab & ((X - xs) ** 2 + (Y - (ys + rad + 9)) ** 2 <= 8 ** 2)
         spine |= ring & ~hole
@@ -367,6 +373,10 @@ def build(seed=0, noise_sd=25.0, scoliosis_mm=0.0, calcium=True, return_truth=Fa
         vol[thin & ~shell] = 15            # fatty marrow...
         vol[thin & shell] = 330            # ...inside a wall one pixel thick
         vol[rims & ~allbone] = 300
+    if fatty_marrow:
+        # dark fatty marrow (about 30 HU) in the lowest four vertebral bodies, as in many
+        # older people: sealed in by the body's own wall, too dark for the hole rules
+        vol[fat_vb & ~shell] = 30
     if thin_problems:
         vol[thin_c & ~allbone] = 110       # the thin cartilage (as bright as the real one: 80-120 HU)
         vol[last & ~shell] = -20           # fatty marrow...

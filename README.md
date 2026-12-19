@@ -88,9 +88,10 @@ Run it on a scan (a DICOM folder, or one `.nrrd`, `.nii.gz` or `.mha` file) and 
 All parts are life size, in millimetres, and lined up with each other, so a
 multi-colour print lines up in the slicer. Bones you deleted in the app are left out
 of every file. After an export the app says if a file isn't watertight, or if
-`all_parts.stl` has separate surfaces (loose pieces, or hollows sealed inside a
-bone), so you know what to look for in the slicer preview. `report.json` lists the
-same, with the print's size.
+`all_parts.stl` has separate pieces or hollows sealed inside a bone, so you know what
+to look for in the slicer preview. `report.json` lists the same for each file
+(`pieces`, `hollows`, and a `volume_ml` with the hollows taken away), with the print's
+size.
 
 ### Printing in colour with the 3MF
 
@@ -171,7 +172,8 @@ the scan itself does.
 
 One search gives two models. The model **with the automatic fixes** is the one meant
 for printing. The model **as found** is the same search with everything the fixes
-added taken back out: filled bone insides and sealed pinholes, rib ends made solid
+added taken back out: filled bone insides (including dark, fatty marrow sealed inside
+a rib or vertebra) and sealed pinholes, rib ends made solid
 where they meet their cartilage, and bone or cartilage joined across a gap. What was
 left out (dye, shoulder blades, loose bits in the belly) stays out of both.
 

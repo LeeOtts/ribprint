@@ -24,7 +24,7 @@ def mask_to_mesh(mask: np.ndarray, spacing, smooth_iters: int = 15,
     verts = verts[:, ::-1] + np.array(origin_mm)   # (z,y,x) -> (x,y,z)
     mesh = trimesh.Trimesh(verts, faces[:, ::-1], process=True)
     # Drop crumbs (separate tiny pieces print as loose bits).
-    parts = mesh.split(only_watertight=False)
+    parts = mesh.split(only_watertight=False, repair=False)    # keep each shell's winding (see face_outward)
     with np.errstate(invalid="ignore", divide="ignore"):     # flat slivers have no volume
         parts = [p for p in parts if abs(p.volume) / 1000.0 >= min_piece_ml] or parts
     mesh = trimesh.util.concatenate(parts)
@@ -32,8 +32,17 @@ def mask_to_mesh(mask: np.ndarray, spacing, smooth_iters: int = 15,
         # trimesh's nu is the size of the growing step (positive). A negative nu
         # makes every pass shrink, which rounds off and thins every free end.
         trimesh.smoothing.filter_taubin(mesh, lamb=0.5, nu=0.53, iterations=smooth_iters)
-    mesh.fix_normals()
+    face_outward(mesh)
     return mesh
+
+
+def face_outward(mesh: trimesh.Trimesh) -> None:
+    """Turn a whole surface outward if it is inside out, never one shell at a time.
+    Marching cubes already winds every shell the same way, so the inside wall of a
+    sealed hollow faces into the hollow. trimesh's fix_normals winds each shell on its
+    own and turns such walls outward, which adds the hollow's volume instead of taking
+    it away (and makes a slicer read the hollow as solid)."""
+    trimesh.repair.fix_inversion(mesh, multibody=False)
 
 
 # ---------- touching parts (bone, cartilage and discs) ----------
@@ -53,7 +62,7 @@ def _surface_in_voxels(mask: np.ndarray, min_piece_vox: float = 0.0):
     verts, faces, _n, _v = measure.marching_cubes(np.pad(sub.astype(np.float32), 1), level=0.5)
     verts += np.array([b[0] for b in box], float) - 1.0
     mesh = trimesh.Trimesh(verts, faces, process=False)
-    parts = mesh.split(only_watertight=False)
+    parts = mesh.split(only_watertight=False, repair=False)    # keep each shell's winding (see face_outward)
     with np.errstate(invalid="ignore", divide="ignore"):     # flat slivers have no volume
         keep = [p for p in parts if abs(p.volume) >= min_piece_vox] or parts
     mesh = trimesh.util.concatenate(keep) if len(keep) > 1 else keep[0]
@@ -225,7 +234,7 @@ def joined_meshes(masks: dict, spacing, smooth_iters: int = 15, min_piece_ml: di
         mm = v * np.array(spacing)
         mm = mm[:, ::-1] + np.array(origin_mm, float)       # (z,y,x) -> (x,y,z)
         mesh = trimesh.Trimesh(mm, f[:, ::-1], process=False)
-        mesh.fix_normals()
+        face_outward(mesh)
         out[name] = mesh
     return out
 
@@ -316,14 +325,26 @@ def assembly_size(meshes):
     return (hi - lo).tolist()
 
 
+def shell_counts(mesh: trimesh.Trimesh) -> tuple[int, int]:
+    """(separate pieces, sealed hollows inside them): each closed shell of the surface
+    is the outside of a piece, or, wound the other way, the wall of a hollow sealed
+    inside one (see face_outward)."""
+    shells = mesh.split(only_watertight=False, repair=False)    # repair would turn every shell outward
+    with np.errstate(invalid="ignore", divide="ignore"):
+        hollow = sum(1 for p in shells if p.is_watertight and p.volume < 0)
+    return len(shells) - hollow, hollow
+
+
 def mesh_report(mesh: trimesh.Trimesh) -> dict:
     ext = mesh.bounding_box.extents
+    pieces, hollows = shell_counts(mesh)
     return {
         "triangles": int(len(mesh.faces)),
         "watertight": bool(mesh.is_watertight),
-        "volume_ml": round(abs(mesh.volume) / 1000.0, 1) if mesh.is_watertight else None,
+        "volume_ml": round(float(mesh.volume) / 1000.0, 1) if mesh.is_watertight else None,
         "size_mm": [round(float(e), 1) for e in ext],
-        "pieces": int(len(mesh.split(only_watertight=False))),
+        "pieces": pieces,
+        "hollows": hollows,
     }
 
 
@@ -338,8 +359,12 @@ def print_warnings(report):
             warnings.append(f"{info['file']} is not watertight. Check the layers in your slicer before printing.")
     whole = report.get("single_colour") or parts[0]
     if whole["pieces"] > 1:
-        warnings.append(f"{whole['file']} has {whole['pieces']} separate surfaces. Check the slicer preview for "
-                        "loose pieces and supports. Internal cavities can also count as separate surfaces.")
+        warnings.append(f"{whole['file']} has {whole['pieces']} separate pieces. Check the slicer preview for "
+                        "loose pieces and supports.")
+    if whole.get("hollows"):
+        warnings.append(f"{whole['file']} has {whole['hollows']} sealed hollow(s) inside it, which can't be seen "
+                        "from outside. A slicer prints them as empty spaces (resin printers can trap liquid "
+                        "resin in them).")
     return warnings
 
 

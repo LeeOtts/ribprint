@@ -54,6 +54,10 @@ class Settings:
                                     #    rib ends often hold fatty (dark) marrow inside a thin wall
     front_marrow_max_mm: float = 6.0  # ...only holes narrow enough to be marrow (at most this far from
                                       #    the wall), so wide openings stay open
+    fill_sealed_ml: float = 60.0    # at the end, fill hollows sealed inside bone on every side (dark fatty
+                                    #    marrow the rules above leave), up to this size (a whole lumbar vertebra's
+                                    #    marrow fits; a body cavity doesn't); 0 = off. Only empty hollows walled
+                                    #    by bone alone, never air: see fill_sealed_hollows
     min_bone_ml: float = 0.3        # drop bone specks smaller than this
     bridge_bone_mm: float = 12.0    # join bone pieces across gaps up to this long...
     bridge_bone_hu: float = 120.0   # ...if the gap is brighter than muscle (faint bone, not a joint space)
@@ -722,6 +726,66 @@ def fill_holes_smart(mask: np.ndarray, hu_s: np.ndarray, spacing,
 
 _RIDGE_DIRS = ((0, 0, 1), (0, 1, 0), (0, 1, 1), (0, 1, -1),
                (1, 0, 0), (1, 1, 0), (1, -1, 0), (1, 0, 1), (1, 0, -1))
+
+
+def fill_sealed_hollows(bone: np.ndarray, other: np.ndarray, hu: np.ndarray, spacing,
+                        max_ml: float, air_hu: float = -300.0, flat_max_mm: float = 0.0,
+                        flat_min_hu: float = 120.0) -> tuple[np.ndarray, dict]:
+    """Hollows sealed inside bone on every side: the voxels that can't reach the
+    outside of the scan, even through a corner or an edge, and that nothing else was
+    found in. Most are dark fatty marrow inside a rib or a vertebra, too dark for
+    fill_holes_smart (which keeps dark holes open, as they can be real openings).
+    Sealed in, they can't be seen on the model, but they make it hollow, count as
+    extra surfaces and throw off its volume.
+    Returns (the hollows to fill, {"filled": n, "filled_ml": .., "left": n, "left_ml": ..}).
+    Left open: hollows that touch anything in `other` (cartilage, a disc, calcium,
+    metal, or what was left out of the model, such as dye: a rib-end cup is sealed by
+    seal_rib_ends, never here), hollows
+    holding air (mean below air_hu) and hollows bigger than max_ml (a sealed-off
+    body cavity must never be filled). flat_max_mm > 0: like fill_holes_smart, a flat,
+    disc-dark hollow (at most flat_max_mm tall, much wider than tall, darker than
+    flat_min_hu) can be a disc between two vertebrae walled in by bony rims, so it
+    stays open too. A real opening (spinal canal, a gap between bones, a hole through
+    a bone) reaches the outside, so it is never sealed in. A joint space sealed all
+    round by bone (bone already fused at its edges on the scan) is filled: it can't
+    be seen from outside either way, and it shows as a fix on the slices."""
+    out = np.zeros(bone.shape, bool)
+    info = {"filled": 0, "filled_ml": 0.0, "left": 0, "left_ml": 0.0}
+    box = _bbox(bone, 1, bone.shape)
+    if box is None or max_ml <= 0:
+        return out, info
+    vox_ml = float(np.prod(spacing)) / 1000.0
+    b, o = bone[box], other[box]
+    solid = b | o
+    every = np.ones((3, 3, 3), bool)
+    # with every one of the 26 neighbours counted as a way out, a hollow that only
+    # meets the outside at a corner still counts as open
+    hollow = ndi.binary_fill_holes(solid, structure=every) & ~solid
+    lab, n = ndi.label(hollow, structure=every)
+    if not n:
+        return out, info
+    ids = np.arange(1, n + 1)
+    size = np.bincount(lab.ravel(), minlength=n + 1)[1:]
+    mean = ndi.mean(hu[box], lab, ids)
+    # hollows next to anything that isn't bone (across a face, an edge or a corner)
+    touches_other = np.zeros(n + 1, bool)
+    if o.any():
+        touches_other[np.unique(lab[ndi.binary_dilation(o, structure=every) & hollow])] = True
+    ok = (~touches_other[1:]) & (mean >= air_hu) & (size * vox_ml <= max_ml)
+    if flat_max_mm > 0:
+        objs = ndi.find_objects(lab)
+        for j in np.nonzero(ok & (mean < flat_min_hu))[0]:
+            o = objs[j]
+            tall = (o[0].stop - o[0].start) * spacing[0]
+            wide = min((o[1].stop - o[1].start) * spacing[1], (o[2].stop - o[2].start) * spacing[2])
+            if tall <= flat_max_mm and wide >= max(10.0, 2.0 * tall):
+                ok[j] = False                       # disc-shaped and disc-dark: maybe a disc
+    keep = np.zeros(n + 1, bool)
+    keep[1:] = ok
+    out[box] = keep[lab]
+    info = {"filled": int(ok.sum()), "filled_ml": round(float(size[ok].sum() * vox_ml), 2),
+            "left": int((~ok).sum()), "left_ml": round(float(size[~ok].sum() * vox_ml), 2)}
+    return out, info
 
 
 def ridge_strength(img: np.ndarray, spacing, dists_mm=(1.6, 2.4)) -> np.ndarray:
@@ -1985,6 +2049,24 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
                        if lo * spacing[0] <= n["from_mm"] and n["to_mm"] < hi * spacing[0]]
     for n in spine_notes:
         log("Worth a look: " + n["text"])
+    hollows = {"filled": 0, "filled_ml": 0.0, "left": 0, "left_ml": 0.0}
+    if s.fill_marrow and s.fill_sealed_ml > 0:
+        # last of all, so the hollows sealed in by every step before (and by the height kept) are found
+        step(0.96, "Filling hollows sealed inside the bone")
+        sealed, hollows = fill_sealed_hollows(bone, cart | discs | calc | metal | dropped, med, spacing,
+                                              s.fill_sealed_ml,
+                                              flat_max_mm=s.disc_max_height_mm if s.find_discs else 0.0,
+                                              flat_min_hu=s.disc_keep_hu)
+        if sealed.any():
+            bone |= sealed
+            fixes[sealed] = FIX_FILLED
+            log(f"Filled {hollows['filled']} hollow(s) sealed inside the bone ({hollows['filled_ml']:.1f} ml)")
+        if hollows["left"]:
+            log(f"Left {hollows['left']} sealed hollow(s) open ({hollows['left_ml']:.1f} ml): they touch cartilage, "
+                "a disc, calcium, metal or something left out, hold air, are shaped like a disc, or are too big "
+                "to be marrow")
+        del sealed
+        show(bone=bone, cartilage=cart, discs=discs, calcium=calc, metal=metal)
     step(0.98, "Checking for loose pieces")
     loose = repair.loose_pieces(cart, bone, spacing)
     warnings = scan_warnings(grain, float(cart.sum() * vox_ml), description)
@@ -2005,7 +2087,7 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
     fixes[((kind == FIX_JOINED) & ~cart) | ((kind != FIX_JOINED) & ~bone)] = 0
     del kind
     return {"bone": bone, "cartilage": cart, "discs": discs, "calcium": calc, "metal": metal, "metal_info": metal_info,
-            "body": body, "fixes": fixes,
+            "body": body, "fixes": fixes, "sealed_hollows": hollows,
             "repairs": repairs, "cartilage_gaps_open": gaps_open,
             # where one vertebra meets the next (see spine.find_joints), and places on the spine worth a look
             "spine_joints": joints, "spine_notes": spine_notes, "loose_cartilage": loose, "left_out": left_out, "warnings": warnings,

@@ -603,7 +603,99 @@ def test_vertebrae_and_thin_discs(verbose=False):
               + ", ".join(f"{z:.0f} mm {v}" for z, v in seen.items()))
 
 
+def test_sealed_hollows_filled(verbose=False):
+    """Hollows sealed inside bone on every side (dark fatty marrow the hole rules leave
+    open) are filled at the end, as a 'filled' fix, so the model with the fixes is
+    solid and its print files count and measure it right. Anything that reaches the
+    outside (even through one corner), touches other tissue, holds air or is too big
+    to be marrow stays open, and the model as found keeps every hollow."""
+    sp = (1.0, 1.0, 1.0)
+    bone = np.zeros((40, 40, 90), bool)
+    bone[5:35, 5:35, 5:85] = True
+    hu = np.full(bone.shape, 400.0)
+    other = np.zeros_like(bone)
+    pockets = {}
+    for name, x0 in (("dark", 8), ("cartilage", 20), ("air", 32), ("channel", 44), ("corner", 56), ("big", 68)):
+        p = np.zeros_like(bone)
+        p[14:26, 14:26, x0:x0 + (14 if name == "big" else 8)] = True     # 1.15 ml, the big one 2 ml
+        pockets[name] = p
+        bone &= ~p
+        hu[p] = 20.0                      # fatty marrow
+    hu[pockets["air"]] = -800.0
+    other[20, 20, 20] = True              # a voxel of cartilage inside one hollow...
+    pockets["cartilage"][20, 20, 20] = False
+    bone[20, 20, 20] = False
+    bone[5:14, 20, 47] = False            # a channel from another to the outside
+    pockets["channel"][5:14, 20, 47] = True
+    # one only meets the outside at a corner: a diagonal line of empty voxels to the top
+    for k in range(1, 10):
+        bone[14 - k, 14 - k, 59] = False
+    hu[bone] = 400.0
+    filled, info = segment.fill_sealed_hollows(bone, other, hu, sp, max_ml=1.5)
+    assert filled[pockets["dark"]].all()
+    for name in ("cartilage", "air", "channel", "corner", "big"):
+        assert not filled[pockets[name]].any(), name
+    assert not (filled & ~pockets["dark"]).any()
+    assert info["filled"] == 1 and info["filled_ml"] == round(pockets["dark"].sum() / 1000, 2), info
+    # 'big' is bigger than max_ml here; with room for it, it is filled too
+    filled2, _ = segment.fill_sealed_hollows(bone, other, hu, sp, max_ml=2.5)
+    assert filled2[pockets["big"]].all() and filled2[pockets["dark"]].all()
+    assert not filled2[pockets["air"] | pockets["channel"]].any()
+    # a flat, disc-dark hollow can be a disc walled in by bony rims between two vertebrae: left open
+    disc = np.zeros_like(bone)
+    disc[28:31, 10:30, 10:30] = True                 # 3 mm tall, 20 mm wide
+    bone2, hu2 = bone & ~disc, hu.copy()
+    for flat_hu, filled_ok in ((60.0, False), (200.0, True)):
+        hu2[disc] = flat_hu
+        f3, _ = segment.fill_sealed_hollows(bone2, other, hu2, sp, 2.5, flat_max_mm=16.0, flat_min_hu=120.0)
+        assert f3[disc].all() if filled_ok else not f3[disc].any(), flat_hu
+        assert f3[pockets["dark"]].all()             # marrow that isn't flat is still filled
+
+    # print files: a sealed hollow is a hollow, not extra solid and not a separate piece
+    solid = np.zeros((40, 40, 40), bool)
+    solid[5:35, 5:35, 5:35] = True
+    solid[15:25, 15:25, 15:25] = False
+    for m in (meshlib.joined_meshes({"bone": solid}, sp, 15)["bone"], meshlib.mask_to_mesh(solid, sp)):
+        rep = meshlib.mesh_report(m)
+        assert rep["pieces"] == 1 and rep["hollows"] == 1, rep
+        assert abs(rep["volume_ml"] - solid.sum() / 1000) < 0.3, rep
+    warn = meshlib.print_warnings({"parts": {"bone": {"file": "bone.stl", **rep}}})
+    assert len(warn) == 1 and "1 sealed hollow" in warn[0] and "separate pieces" not in warn[0], warn
+
+    # the whole search, on the lifelike fake scan with dark marrow in the breastbone, the
+    # rib ends and the lowest four vertebrae
+    import make_phantom_real as R
+    vol, truth = R.build(noise_sd=20, real_problems=True, thin_problems=True, fatty_marrow=True, return_truth=True)
+    m = segment.segment(vol, (R.SZ, R.SY, R.SX))
+    bone, fixes = m["bone"], m["fixes"]
+    other = m["cartilage"] | m["discs"] | m["calcium"] | m["metal"]
+    st = segment.Settings()
+    left, _ = segment.fill_sealed_hollows(bone, other, vol, (R.SZ, R.SY, R.SX), st.fill_sealed_ml,
+                                          flat_max_mm=st.disc_max_height_mm, flat_min_hu=st.disc_keep_hu)
+    assert not left.any()                 # nothing more to fill: the model with the fixes is solid
+    found = bone & ((fixes & segment.FIX_KIND) == 0)
+    again, _ = segment.fill_sealed_hollows(found, other, vol, (R.SZ, R.SY, R.SX), segment.Settings().fill_sealed_ml)
+    if verbose:
+        print(f"sealed hollows: filled {m['sealed_hollows']}, left in the model as found "
+              f"{again.sum() * np.prod((R.SZ, R.SY, R.SX)) / 1000:.2f} ml")
+    # the fatty vertebral marrow is filled; the lowest vertebra, cut flat by the edge of the scan, keeps a
+    # flat dark hollow that could be a disc, so it stays open
+    z = np.arange(vol.shape[0])[:, None, None]
+    fat = (truth == 3) & (vol < 90) & ndi.binary_erosion(truth == 3, iterations=2) & (z < vol.shape[0] // 2)
+    assert fat.sum() > 5000 and bone[fat & (z * R.SZ > 10)].mean() > 0.99, (fat.sum(), bone[fat].mean())
+    assert m["sealed_hollows"]["filled"] >= 3 and m["sealed_hollows"]["filled_ml"] > 30, m["sealed_hollows"]
+    off = segment.Settings(fill_sealed_ml=0)
+    m0 = segment.segment(vol, (R.SZ, R.SY, R.SX), off)
+    added = m["bone"] & ~m0["bone"]
+    assert ((fixes[added] & segment.FIX_KIND) == segment.FIX_FILLED).all()
+    assert not (m0["bone"] & ~m["bone"]).any()
+    for k in ("cartilage", "discs", "calcium"):
+        assert (m[k] == m0[k]).all(), k
+    assert (found == (m0["bone"] & ((m0["fixes"] & segment.FIX_KIND) == 0))).all()   # as found: unchanged
+
+
 if __name__ == "__main__":
+    test_sealed_hollows_filled(verbose=True)
     test_cartilage_joins_one_bone_only()
     test_vertebrae_and_thin_discs(verbose=True)
     test_metal_found_as_its_own_part(verbose=True)
