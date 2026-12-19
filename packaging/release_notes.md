@@ -1,6 +1,6 @@
 ### New in this version (since 0.3.25)
 
-**Changed: American spelling and wording throughout.** The app, the 3D viewer, the README and these notes now say color, gray, center and millimeters, and checkboxes are "checked" or "unchecked". The print service page is described as printing your model and shipping it to you. Nothing about the model or the print files changes, and report.json keeps the same field names.
+**Changed: consistent spelling and wording throughout.** The app, the 3D viewer, the README and these notes now say color, gray, center and millimeters, and checkboxes are "checked" or "unchecked". The print service page is described as printing your model and shipping it to you. Nothing about the model or the print files changes, and report.json keeps the same field names.
 
 ### Earlier changes (0.3.25)
 
