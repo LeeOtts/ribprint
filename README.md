@@ -104,26 +104,30 @@ The file suggests a filament for each part: 1 = bone and spine (ivory), 2 = cart
 Bambu Studio starts every part on filament 1, so there you pick them yourself (below).
 
 - **Bambu Studio**: open the file (double-click it, drag it in, or File > Import). The
-  four named parts arrive on filament 1, because Bambu Studio ignores filament choices
+  named parts arrive on filament 1, because Bambu Studio ignores filament choices
   saved by other programs. Click **Objects** (next to *Global*, above the settings), open
   the model with its small arrow, then click the filament number next to **Bone**,
-  **Spine**, **Cartilage and discs** and **Calcium buildup** and pick your ivory (bone
-  and spine), yellow and red.
-- **OrcaSlicer**: open the file (File > Import, or drag it in). Orca adds filaments 1, 2
-  and 3 for you and the parts already use them: set filament 1 to ivory, 2 to translucent
-  yellow and 3 to red. To change a part, click **Objects**, then the filament number
-  next to the part.
+  **Spine**, **Cartilage and discs**, **Calcium buildup** and, if it's there, **Metal**,
+  and pick your ivory (bone and spine), yellow, red and grey.
+- **OrcaSlicer**: open the file (File > Import, or drag it in). Orca adds filaments 1, 2,
+  3 (and 4 when there is metal) for you and the parts already use them: set filament 1 to
+  ivory, 2 to translucent yellow, 3 to red and 4 to grey. To change a part, click
+  **Objects**, then the filament number next to the part.
 - **PrusaSlicer**: open the file. When it asks *"load as a single object having multiple
   parts?"*, click **Yes** (No would drop the small parts onto the bed). The parts land on
-  extruders 1, 2 and 3.
+  extruders 1, 2, 3 and 4.
+- **Cura**: open the file. The parts come in as one group, each already set to its
+  extruder. A part whose extruder your printer doesn't have (for example metal, 4, on a
+  two-nozzle printer) goes to extruder 1, so check the colours before you slice.
 
-If the model is bigger than your bed, scale the whole model (all four parts together),
+If the model is bigger than your bed, scale the whole model (all its parts together),
 not one part, so the parts stay lined up.
 
 A printer with a single nozzle and no colour changer can still print it in one colour,
 or print the bone and the cartilage separately from the STLs.
 
-Checked in Bambu Studio 2.9, OrcaSlicer 2.5, PrusaSlicer 2.7 and UltiMaker Cura 5.14.
+Checked in Bambu Studio 2.9, OrcaSlicer 2.5, PrusaSlicer 2.7 and UltiMaker Cura 5.14
+(with all five parts in December 2026).
 
 ### No 3D printer?
 
