@@ -1335,6 +1335,9 @@ def test_print_service_link_and_reveal_folder():
     from ribprint import links
     from ribprint.app import server as srv
 
+    shipped = links.PRINT_SERVICE_URL
+    # a set address that fails the check would hide the link without a word: it must pass
+    assert not shipped or links.print_service_url() == shipped, f"PRINT_SERVICE_URL fails the check: {shipped!r}"
     good = "https://example.com/print-request"
     for bad in ("", "http://example.com/x", "https://example.com/x?from=ribprint", "https://example.com/#a",
                 "https://user@example.com/", "javascript:alert(1)", "file:///etc/passwd", "https:///x"):
@@ -1388,7 +1391,7 @@ def test_print_service_link_and_reveal_folder():
             del os.startfile
         else:
             os.startfile = real[3]
-        links.PRINT_SERVICE_URL = ""
+        links.PRINT_SERVICE_URL = shipped
     # the page asks the app to open the link with an empty request (nothing to add to it),
     # shows the buttons only after an export, and keeps the link out of the way
     page = (srv.WEB / "app.html").read_text(encoding="utf-8")
