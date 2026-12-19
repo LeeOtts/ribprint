@@ -11,7 +11,8 @@ vertebrae whose discs get thinner, tilt (a hunched upper back), and include:
 - two vertebrae joined with no disc at all (fused): no joint may be made up there.
 
 Each vertebra has a hard shell (end plates and wall) around spongy bone, an arch
-behind it round the spinal canal, and a spinous process. Muscle and fat around,
+behind it round the spinal canal, and a spinous process; the upper ones have short
+ribs coming off each side. Muscle and fat around,
 CT blur and grainy noise on top.
 
 Coordinates in mm, LPS: x = patient left, y = posterior, z = up.
@@ -89,6 +90,10 @@ def build(seed=0, noise_sd=30.0, return_truth=False):
         cy = yc + RAD * 0.85 + 9
         ring = slab & ((X ** 2 + (Y - cy) ** 2) <= 12 ** 2) & ((X ** 2 + (Y - cy) ** 2) > 7.5 ** 2)
         proc = (np.abs(Z - (mid - 3)) <= 4) & (np.abs(X) <= 3.5) & (Y > cy + 10) & (Y < cy + 34)
+        # short ribs off each side of the upper-back vertebrae (so the spine has bones to be told from)
+        if n >= 3:
+            rib = (np.hypot(Z - mid, Y - cy) <= 4.0) & (np.abs(X) >= 10) & (np.abs(X) <= 58)
+            proc |= rib
         arch = (ring | proc) & ~vb
         spine |= arch
         which[arch] = n

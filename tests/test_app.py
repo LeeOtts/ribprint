@@ -1228,8 +1228,9 @@ def test_fix_sliders():
         assert "turned down by hand" in open(os.path.join(b, "viewer.html"), encoding="utf-8").read()
         assert "turned down by hand" not in open(os.path.join(a, "viewer.html"), encoding="utf-8").read()
         assert TURNED_DOWN_NOTE.split("(")[0] in rb["model_note"]
-        va = trimesh.load(os.path.join(a, "bone.stl")).volume
-        vb = trimesh.load(os.path.join(b, "bone.stl")).volume
+        # the ribs and other bone, plus the spine (its own part)
+        va, vb = (sum(trimesh.load(os.path.join(d, f)).volume for f in ("bone.stl", "spine.stl")
+                      if os.path.exists(os.path.join(d, f))) for d in (a, b))
         assert vb < va, (va, vb)
     # a new search starts with every fix as set automatically
     s.find_tissues({}); wait(s)
