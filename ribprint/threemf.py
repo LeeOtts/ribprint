@@ -37,10 +37,10 @@ from xml.sax.saxutils import quoteattr
 import numpy as np
 
 # part names, colors and filament numbers (1 bone ivory, 2 cartilage and discs
-# translucent yellow, 3 calcium red, 4 metal grey) are shared with the viewer's own 3MF download
+# translucent yellow, 3 calcium red, 4 metal gray) are shared with the viewer's own 3MF download
 from .viewer import PART_STYLE, SLOTS
 # where the model's middle goes on the bed (mm): fits Bambu, Prusa and most 220 mm beds
-BED_CENTRE = (110.0, 110.0)
+BED_CENTER = (110.0, 110.0)
 
 CORE_NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 CURA_NS = "http://software.ultimaker.com/xml/cura/3mf/2015/10"
@@ -128,7 +128,7 @@ def save_3mf(meshes: dict, path: str, title: str = "3D model from CT scan",
     styles = [style(k) for k in names]
     allv = np.vstack([np.asarray(parts[k].vertices) for k in names])
     lo, hi = allv.min(0), allv.max(0)
-    move = (BED_CENTRE[0] - (lo[0] + hi[0]) / 2, BED_CENTRE[1] - (lo[1] + hi[1]) / 2, -lo[2])
+    move = (BED_CENTER[0] - (lo[0] + hi[0]) / 2, BED_CENTER[1] - (lo[1] + hi[1]) / 2, -lo[2])
     tip = ", ".join(f"{s[0].lower()} {s[3]}" for s in styles if s[3])
     whole = len(names) + 2
 

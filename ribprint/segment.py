@@ -147,7 +147,7 @@ class Settings:
                                       #    cartilage are looked for, the metal and this far around it are
                                       #    filled in from the tissue just outside, so bone isn't fattened
     metal_skin_mm: float = 3.0        # metal lying at the skin or outside the body (ECG leads and pads,
-                                      #    cables, jewellery) is not an implant: left out
+                                      #    cables, jewelry) is not an implant: left out
 
 
 # What each automatic fix added, as marked in segment()'s "fixes" volume (uint8, one
@@ -190,7 +190,7 @@ def fix_pieces(fixes: np.ndarray, spacing) -> dict:
     nz = np.flatnonzero(flat)
     kinds = flat[nz] & FIX_KIND
     offsets = [(dz, dy, dx) for dz in (-1, 0, 1) for dy in (-1, 0, 1) for dx in (-1, 0, 1)
-               if (dz, dy, dx) > (0, 0, 0)]                 # half of the 26 neighbours: each pair once
+               if (dz, dy, dx) > (0, 0, 0)]                 # half of the 26 neighbors: each pair once
     out = {}
     for code, name in FIX_NAMES.items():
         idx = nz[kinds == code]                           # sorted, as flatnonzero gives them
@@ -298,7 +298,7 @@ def metal_mask(hu: np.ndarray, body: np.ndarray, spacing, s: Settings) -> tuple[
     """Metal in the scan: (inside, on_skin, info). inside is metal at least
     metal_skin_mm under the skin: implants (screws, plates, rods, sternal wires,
     clips). on_skin is metal at the skin or outside the body (ECG leads and pads,
-    cables, jewellery), never part of the model. Found from the scan itself (not a
+    cables, jewelry), never part of the model. Found from the scan itself (not a
     blurred copy): a core of at least METAL_MIN_CORE voxels of metal_hu or more, the
     voxels of METAL_BODY_HU or more joined to it, and around those the voxels of
     metal_edge_hu or more up to metal_reach_mm away. Dense contrast dye where it is
@@ -758,7 +758,7 @@ def fill_sealed_hollows(bone: np.ndarray, other: np.ndarray, hu: np.ndarray, spa
     b, o = bone[box], other[box]
     solid = b | o
     every = np.ones((3, 3, 3), bool)
-    # with every one of the 26 neighbours counted as a way out, a hollow that only
+    # with every one of the 26 neighbors counted as a way out, a hollow that only
     # meets the outside at a corner still counts as open
     hollow = ndi.binary_fill_holes(solid, structure=every) & ~solid
     lab, n = ndi.label(hollow, structure=every)
@@ -793,7 +793,7 @@ def ridge_strength(img: np.ndarray, spacing, dists_mm=(1.6, 2.4)) -> np.ndarray:
     direction where that is most true (looking dists_mm away). High on a thin bright
     wall, a pixel or two thick; about zero inside a thick bright part or on its edge,
     where one side is as bright as the voxel itself. The voxel must also be the
-    brightest of its two next-door neighbours in that direction, so the blurred rim
+    brightest of its two next-door neighbors in that direction, so the blurred rim
     just beside a wall (which looks past the wall into dark marrow) doesn't count."""
     shape = img.shape
     dirs = []
@@ -936,7 +936,7 @@ def seal_rib_ends(bone: np.ndarray, cart: np.ndarray, hu_raw: np.ndarray, body: 
     """Make the front end of each rib solid where it meets its cartilage. Its thin wall
     can still have gaps there, and the dark marrow inside then shows as holes, or as an
     open cup facing the cartilage. Each rib end near cartilage is closed and filled on
-    its own, so two neighbouring ribs (or a rib and the breastbone) are never joined."""
+    its own, so two neighboring ribs (or a rib and the breastbone) are never joined."""
     if s.rib_end_close_mm <= 0 or s.rib_end_reach_mm <= 0 or not cart.any():
         return bone
     fy = _front_limit(body)
@@ -1176,7 +1176,7 @@ def dark_disc_layers(hu: np.ndarray, bone: np.ndarray, body: np.ndarray, spacing
     b3 = back[box]
     h3 = ndi.gaussian_filter(hu[box].astype(np.float32), [0, 1.5 / spacing[1], 1.5 / spacing[2]])
     n_z = max(3, int(round(s.disc_layer_mm / spacing[0])) + 1)
-    # A grey closing up and down raises dark layers thinner than n_z slices to the
+    # A gray closing up and down raises dark layers thinner than n_z slices to the
     # level of the bone on both sides; the rise is how much darker the layer is.
     level = ndi.grey_closing(h3, size=(n_z, 1, 1))
     valley = level - h3
@@ -1207,7 +1207,7 @@ def dark_disc_layers(hu: np.ndarray, bone: np.ndarray, body: np.ndarray, spacing
     min_w = max(10.0, 0.65 * s.disc_min_width_mm)   # the dark middle of a small disc can be narrow
     xs = np.arange(bone.shape[2])
     off = np.array([box[a].start for a in range(3)])
-    big, small = [], []                  # (label, centre in mm)
+    big, small = [], []                  # (label, center in mm)
     for i, sl in enumerate(ndi.find_objects(lab), start=1):
         if sl is None:
             continue
@@ -1224,7 +1224,7 @@ def dark_disc_layers(hu: np.ndarray, bone: np.ndarray, body: np.ndarray, spacing
             continue
         (big if min(ext[1], ext[2]) >= s.disc_min_width_mm else small).append((i, c * np.array(spacing)))
     keep = np.zeros(n + 1, bool)
-    line = [c for _i, c in big]          # the spine's path: centres of the clear discs
+    line = [c for _i, c in big]          # the spine's path: centers of the clear discs
     if known is not None and known.any():
         klab, kn = ndi.label(known)
         for sl in ndi.find_objects(klab):
@@ -1532,7 +1532,7 @@ def loose_dye(bone: np.ndarray, cart: np.ndarray, body: np.ndarray, spacing, s: 
     return out
 
 
-def _basin_neighbours(ws: np.ndarray, n: int) -> list[set]:
+def _basin_neighbors(ws: np.ndarray, n: int) -> list[set]:
     """For basins 1..n of a label image, the set of basins each one touches
     (faces, edges or corners)."""
     pairs = set()
@@ -1653,7 +1653,7 @@ def contrast_blood(bone: np.ndarray, hu: np.ndarray, lungs: tuple | None, spacin
     blood_mids = [mid[i] for i in np.nonzero(blood)[0]]
     bone_mids = [mid[i] for i in np.nonzero(thick & ~blood)[0] if 0 < mid[i] < level]
     # thinner parts go with whatever thick part they join: bone wins
-    nb = _basin_neighbours(ws, n)
+    nb = _basin_neighbors(ws, n)
     state = np.zeros(n + 1, np.int8)            # 1 bone, 2 blood
     state[np.nonzero(thick & ~blood)[0]] = 1
     state[np.nonzero(blood)[0]] = 2
@@ -1838,7 +1838,7 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
         if skin.any():
             metal_info["skin_ml"] = round(float(skin.sum() * vox_ml), 2)
             log(f"Left out metal at the skin or outside the body ({metal_info['skin_ml']:.2f} ml): "
-                "probably ECG leads or pads, cables or jewellery")
+                "probably ECG leads or pads, cables or jewelry")
         if metal.any() or skin.any():
             # bone and cartilage are looked for with the metal (and its glow) filled in
             src = fill_in_metal(hu, metal | skin, spacing, s.metal_halo_mm)
@@ -2102,12 +2102,12 @@ SOFT_SERIES_HINT = ("If the scan came with other series, open the soft-tissue on
 def metal_warnings(dye_scan: bool) -> list[str]:
     """What to say whenever metal is found: what the metal does to the scan around
     it, what can't be found, and on scans with contrast dye, that dye can pass for metal."""
-    out = [f"Metal was found (grey in the model). Metal makes streaks on CT, so bone, cartilage and discs "
+    out = [f"Metal was found (gray in the model). Metal makes streaks on CT, so bone, cartilage and discs "
            f"within about {METAL_STREAK_MM / 10:.0f} cm of it can come out with false holes or extra bits. "
            "Check that area on the slices. " + METAL_NOTE]
     if dye_scan:
         out.append("This scan has contrast dye in the blood. Where the dye goes in (arm and neck veins), it can be "
-                   "as bright as metal, so a grey metal part there may be dye. Check it on the slices, and delete "
+                   "as bright as metal, so a gray metal part there may be dye. Check it on the slices, and delete "
                    "it with Delete piece if it is.")
     return out
 

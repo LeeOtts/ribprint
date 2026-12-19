@@ -1,7 +1,7 @@
 """Fixing holes and gaps before the model is printed.
 
 Real scans have thin or faint spots: a rib whose edge blurs below the bone cutoff,
-or cartilage that fades for a few millimetres. Thresholds then leave a break, and
+or cartilage that fades for a few millimeters. Thresholds then leave a break, and
 the printed rib or cartilage comes out in pieces. Here we look for two pieces whose
 ends are close together, check that the tissue between them is brighter than
 muscle (so it is probably faint bone or cartilage, not a real space between
@@ -42,7 +42,7 @@ def _faces_gap(pts_mm: np.ndarray, p_end: np.ndarray, toward: np.ndarray,
                reach_mm: float = 10.0, min_cos: float = 0.6) -> bool:
     """True if the piece around p_end is a rod or tube whose END points along
     `toward`: its local direction lines up with the gap and the piece lies behind
-    p_end. Broken rods get rejoined end to end, but neighbouring ribs or cartilages
+    p_end. Broken rods get rejoined end to end, but neighboring ribs or cartilages
     that just run close and side by side don't get tied together."""
     near = pts_mm[np.linalg.norm(pts_mm - p_end, axis=1) <= reach_mm]
     if len(near) < 8:
@@ -97,7 +97,7 @@ def bridge_gaps(mask: np.ndarray, hu_s: np.ndarray, spacing, max_gap_mm: float,
             targets.append((-j, pts, cKDTree(pts), None))
 
     # A piece already touching bone only gets joined to other cartilage, never to a
-    # second bone (that would tie cartilage to the neighbouring rib).
+    # second bone (that would tie cartilage to the neighboring rib).
     touching = set()
     if other is not None and other.any():
         near_other = ndi.binary_dilation(other)
@@ -129,7 +129,7 @@ def bridge_gaps(mask: np.ndarray, hu_s: np.ndarray, spacing, max_gap_mm: float,
             gap = float(d[k])
             p0, p1 = pa[k], pb[j[k]]
             if np.all(np.abs(p1 - p0) <= 1.01 * np.array(spacing)):
-                continue                         # neighbouring voxels: already touching
+                continue                         # neighboring voxels: already touching
             if np.median(_line_hu(hu_s, p0, p1, spacing)) < min_gap_hu:
                 continue                         # muscle or fat between: a real space
             u = (p1 - p0) / max(np.linalg.norm(p1 - p0), 1e-6)

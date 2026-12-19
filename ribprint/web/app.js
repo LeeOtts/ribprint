@@ -21,7 +21,7 @@ async function api(path, body) {
 
 // ---------- state ----------
 const COLORS = { 1: [79, 163, 255], 2: [242, 201, 76], 3: [242, 153, 74], 4: [224, 49, 49], 5: [236, 72, 153],
-  // what the automatic fixes added, when "show automatic fixes" is ticked (10 + the fix's code):
+  // what the automatic fixes added, when "show automatic fixes" is checked (10 + the fix's code):
   // filled insides of bones, bone joined across a gap, cartilage joined across a gap, sealed rib ends
   11: [168, 85, 247], 12: [34, 197, 94], 13: [34, 197, 94], 14: [0, 229, 192] };
 const MARK_NAMES = ["joins", "gaps", "bone_joins", "bone_gaps"];   // balls in the 3D preview, never printed
@@ -44,7 +44,7 @@ function fixWords() {
   if (!parts.length) return "The automatic fixes added nothing to this model.";
   const total = parts.reduce((a, [v]) => a + v, 0);
   return `The automatic fixes added ${fmtMl(total)}: ${parts.map(([v, w]) => fmtMl(v) + " " + w).join(", ")}. ` +
-    "Tick “show automatic fixes” under the slices to see where.";
+    "Check “show automatic fixes” under the slices to see where.";
 }
 const TURNED_DOWN_WHY = "Gaps and hollow spots those fixes would have closed can come from the scan itself " +
   "(faint bone or cartilage, noise), not from an injury.";
@@ -85,7 +85,7 @@ function enable() {
   $("#btnFind").disabled = !open || !idle;
   $("#btnAnon").disabled = !open || !idle;
   for (const id of ["#btnPreview", "#btnExport", "#btnUndo", "#btnClear", "#btnSpecks"]) $(id).disabled = !lab || !idle;
-  // say why a button is grey, and what to press next
+  // say why a button is gray, and what to press next
   const why = !open ? "Open a scan first" : !lab ? "Turns on once step 1 has found bone and cartilage" : "";
   for (const id of ["#btnPreview", "#btnExport", "#btnUndo", "#btnClear"]) $(id).title = why;
   $("#btnFind").title = open ? "" : "Open a scan first";
@@ -333,7 +333,7 @@ async function afterJob(s) {
       (thinDiscs ? `, ${thinDiscs} of them with a disc too thin to show as a gap (drawn from its dark line on the scan)` : "") + "." : "") +
       ((x.spine_notes || []).length ? " On the spine, worth a look: " + x.spine_notes.join(" ") : "");
     setModelPick();
-    const metalText = metal.pieces ? `, ${metal.pieces} metal piece(s) (pink on the slices, grey in 3D)` : "";
+    const metalText = metal.pieces ? `, ${metal.pieces} metal piece(s) (pink on the slices, gray in 3D)` : "";
     st.summary = `Found ${x.discs ?? 0} spinal discs, ${x.calcium_spots ?? 0} possible calcium spot(s)${metalText}, and repaired ${gaps} gaps.` + marks +
       spineNote + (gone.length ? ` Left out ${gone.join(" and ")}.` : "") + (x.chest_only ? " Kept the chest height." : "");
     setLog(st.summary + " Check the slices and touch up anything that's off.");
@@ -711,7 +711,7 @@ async function click3d(e) {
     st.pos = { x, y, z: Math.max(st.z_range[0], Math.min(st.z_range[1] - 1, z)) };
     refreshAll();
     setLog("The crosshairs show the spot you clicked on the model (the 3D surface is smoothed, so it can be a little off). " +
-      "Untick “show colors” to see the scan itself.");
+      "Uncheck “show colors” to see the scan itself.");
     return;
   }
   try {

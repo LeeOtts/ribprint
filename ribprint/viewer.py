@@ -21,7 +21,7 @@ PART_STYLE = {
     "spine": ("Spine", "#EDE6D0", 1.0, "ivory"),
     "cartilage": ("Cartilage and discs", "#F2C94C", 0.55, "translucent yellow"),
     "calcium": ("Calcium buildup", "#D62828", 1.0, "red"),
-    "metal": ("Metal (screws, plates, wires)", "#7D8794", 1.0, "grey or silver"),
+    "metal": ("Metal (screws, plates, wires)", "#7D8794", 1.0, "gray or silver"),
     # marks shown in the app's 3D preview only, never printed
     "joins": ("Cartilage joined across a gap: check here", "#2F9BFF", 1.0, ""),
     "gaps": ("Possible cartilage gap: check here", "#FF3FD2", 1.0, ""),
@@ -29,7 +29,7 @@ PART_STYLE = {
     "bone_gaps": ("Gap in bone (joined in the model with fixes): check here", "#22C55E", 1.0, ""),
 }
 # filament / extruder number for each part in the .3mf files (always the same, so
-# filament 3 is always the red one and 4 the grey one)
+# filament 3 is always the red one and 4 the gray one)
 SLOTS = {"bone": 1, "spine": 1, "cartilage": 2, "calcium": 3, "metal": 4}
 MAX_FACES = {"bone": 220_000, "spine": 120_000, "cartilage": 120_000, "calcium": None, "metal": None}
 SINGLE_MAX_FACES = 400_000    # the one-color surface the viewer can download (all_parts.stl)
@@ -41,7 +41,7 @@ def colors_note(discs: int, calcium: int, metal: bool = False) -> str:
     if metal:
         found += ", and metal (screws, plates or wires; plastic implants don't show on CT)"
     return (found + ". Suggested print colors: bone and spine ivory, cartilage and discs translucent yellow, calcium red"
-            + (", metal grey" if metal else "") + ". The colors are print materials: they can't show an injury "
+            + (", metal gray" if metal else "") + ". The colors are print materials: they can't show an injury "
             "or healing.")
 
 

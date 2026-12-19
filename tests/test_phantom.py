@@ -380,12 +380,12 @@ def test_joins_meet_flush(verbose=False):
     bone, cart = tube & (x < 50), tube & (x >= 50)       # a straight rib turning into cartilage
     parts = meshlib.joined_meshes({"bone": bone, "cartilage": cart}, sp, 15,
                                   min_piece_ml={"bone": 0.1, "cartilage": 0.03})
-    centre = 19.5 * 0.8
+    center = 19.5 * 0.8
 
     def outside_radius(meshes, x0, x1):
         v = np.vstack([m.vertices for m in meshes])
         v = v[(v[:, 0] >= x0) & (v[:, 0] < x1)]
-        dy, dz = v[:, 1] - centre, v[:, 2] - centre
+        dy, dz = v[:, 1] - center, v[:, 2] - center
         sector = ((np.arctan2(dz, dy) + np.pi) / (2 * np.pi) * 36).astype(int) % 36
         best = np.zeros(36)
         np.maximum.at(best, sector, np.hypot(dy, dz))      # the outside in each direction
@@ -487,7 +487,7 @@ def test_metal_found_as_its_own_part(verbose=False):
     # a scan that cuts off its brightest values below metal: says metal can't be told from bone
     clipped = segment.segment(np.minimum(vol, 2047.0), SP)
     assert not clipped["metal"].any() and any("can't be told apart from bone" in w for w in clipped["warnings"])
-    # the print files: metal as its own closed part, 4th in the 3MF (filament 4, grey)
+    # the print files: metal as its own closed part, 4th in the 3MF (filament 4, gray)
     with tempfile.TemporaryDirectory() as tmp:
         src = os.path.join(tmp, "scan")
         make_phantom.write_dicom(vol, src)

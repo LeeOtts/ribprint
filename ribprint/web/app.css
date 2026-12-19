@@ -2,7 +2,7 @@
   --accent-hover:#274e74; --field:#fff; --btn:#fff; --btn-hover:#efece5; --on:#e8eef5; --label:#3a3e45; --card:#fff;
   --err:#b3261e; --brand:#d13a3f; --track:#e7ebf0; --spin:#d5dde7;
   --note-bg:#fff4ce; --note-ink:#3b2f00; --note-line:#e0c060; }
-/* dark look (dark blue-grey): app.js sets data-theme from the saved choice, or from the computer's setting */
+/* dark look (dark blue-gray): app.js sets data-theme from the saved choice, or from the computer's setting */
 :root[data-theme=dark] { color-scheme:dark; --bg:#121821; --panel:#1e2633; --ink:#e3e8f0; --muted:#94a0b3; --line:#334055; --accent:#4a7fb5;
   --accent-hover:#5b90c6; --field:#151c27; --btn:#283243; --btn-hover:#323e52; --on:#2b4466; --label:#c3cad6; --card:#222b39;
   --err:#ff8a80; --brand:#e5484d; --track:#334055; --spin:#3d4b62;

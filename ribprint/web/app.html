@@ -44,8 +44,8 @@
       <label class="ck"><input type="checkbox" id="c_discs" checked> Spinal discs (printed with cartilage)</label>
       <label class="ck"><input type="checkbox" id="c_calc" checked> Possible calcium buildup</label>
       <label class="ck" title="Screws, plates, rods, wires and clips, as their own part. Plastic implants (such as PEEK) look like soft tissue on CT and can't be found."><input type="checkbox" id="c_metal" checked> Metal implants</label>
-      <label class="ck" title="Left out unless ticked, so the model is the rib cage, spine and breastbone"><input type="checkbox" id="c_shoulders"> Shoulder blades, collar bones and arms</label>
-      <label class="ck" title="Untick to leave short gaps in the cartilage open, for example to look for a rib tip that has come apart. Either way the 3D model marks each spot to check."><input type="checkbox" id="c_join" checked> Join small gaps in cartilage</label>
+      <label class="ck" title="Left out unless checked, so the model is the rib cage, spine and breastbone"><input type="checkbox" id="c_shoulders"> Shoulder blades, collar bones and arms</label>
+      <label class="ck" title="Uncheck to leave short gaps in the cartilage open, for example to look for a rib tip that has come apart. Either way the 3D model marks each spot to check."><input type="checkbox" id="c_join" checked> Join small gaps in cartilage</label>
       <button id="btnFind" class="primary wide" disabled>Find bone and cartilage</button>
       <p class="hint">This runs by itself when you open a scan, then the 3D model is built. To redo it, change the
         numbers and press the button again. Lower numbers find fainter tissue but may grab extra. Your hand edits are kept.</p>
@@ -57,7 +57,7 @@
         <div id="gapLabel" role="status"></div>
         <div class="row2"><button id="gapPrev" hidden>Previous</button><button id="gapNext">Show on the slices</button></div>
         <p class="hint">Places the automatic search joined across a gap, left a gap open, or found loose cartilage.
-          Untick “show colors” to check the scan itself at the crosshairs: a gap can be real, or faint tissue.</p>
+          Uncheck “show colors” to check the scan itself at the crosshairs: a gap can be real, or faint tissue.</p>
       </div>
       <div class="sliceOnly">
       <div class="tools" id="tools">
@@ -94,7 +94,7 @@
         <input type="range" id="s_lo" min="0" max="100" value="0"></label>
       <label class="sl">Top <b id="v_hi">0</b> mm
         <input type="range" id="s_hi" min="0" max="100" value="100"></label>
-      <p class="hint">The grey bands in the front and side views are left out of the print. A whole-body scan starts as just the chest.</p>
+      <p class="hint">The gray bands in the front and side views are left out of the print. A whole-body scan starts as just the chest.</p>
     </section>
 
     <section id="secExport">

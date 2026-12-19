@@ -647,7 +647,7 @@ def test_gap_marks_show_but_never_print():
 def test_metal_is_its_own_part():
     """Metal (label 5) is its own part everywhere: the 3D preview (where the Metal button
     only hides it from view), a click deletes one metal piece and nothing else, and the
-    export saves metal.stl and a 4th, grey part in the 3MF. The quick preview keeps a
+    export saves metal.stl and a 4th, gray part in the 3MF. The quick preview keeps a
     wire one voxel thin."""
     import zipfile
     from ribprint import scan_io
@@ -680,7 +680,7 @@ def test_metal_is_its_own_part():
             cfg = z.read("Metadata/model_settings.config").decode()
         assert 'value="Metal (screws, plates, wires)"' in cfg and 'key="extruder" value="4"' in cfg
         html = open(os.path.join(out, "viewer.html"), encoding="utf-8").read()
-        assert "metal grey" in html and "plastic implants" in html
+        assert "metal gray" in html and "plastic implants" in html
     # a click on the screw deletes the screw only, and says what it was
     pc = s.ensure_pieces()
     r = s.delete_piece(pc.at(20, 20, 3), s.pieces_gen, force=True)
@@ -897,7 +897,7 @@ def test_one_search_two_models():
         plain = s.slice_bytes(axis, i)
         shown = s.slice_bytes(axis, i, fixes=True)
         w, h = int.from_bytes(plain[0:2], "little"), int.from_bytes(plain[2:4], "little")
-        assert plain[:12 + w * h] == shown[:12 + w * h]          # the same header and grey picture
+        assert plain[:12 + w * h] == shown[:12 + w * h]          # the same header and gray picture
         a = np.frombuffer(plain, np.uint8, w * h, 12 + w * h)
         b = np.frombuffer(shown, np.uint8, w * h, 12 + w * h)
         assert (b > FIX_SHOWN).any() and ((a == b) | (b > FIX_SHOWN)).all(), axis

@@ -2,7 +2,7 @@
 
 Volumes are returned as numpy arrays in (z, y, x) order, reoriented to LPS:
   x grows toward the patient's Left, y toward Posterior, z toward Superior (head).
-Spacing is (z, y, x) in millimetres.
+Spacing is (z, y, x) in millimeters.
 """
 from __future__ import annotations
 

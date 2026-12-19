@@ -285,7 +285,7 @@ def build(seed=0, noise_sd=25.0, scoliosis_mm=0.0, calcium=True, return_truth=Fa
             cart_paths[(i, side)] = c
     if hard:
         for side in (-1, 1):
-            for i in (5, 6):      # joints between neighbouring cartilages
+            for i in (5, 6):      # joints between neighboring cartilages
                 a, b = cart_paths[(i, side)], cart_paths[(i + 1, side)]
                 paint_flat_tube(cart, np.stack([a[int(len(a) * 0.7)], b[int(len(b) * 0.7)]]), 6, 7)
             e = cart_paths[(7, side)][-1]       # both 7th cartilages reach the xiphoid

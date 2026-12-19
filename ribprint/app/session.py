@@ -623,7 +623,7 @@ class Session:
     # ---------- slices ----------
     def slice_bytes(self, axis: str, i: int, window: str = "soft", fixes: bool = False) -> bytes:
         """Header: uint16 width, uint16 height, float32 mm per row, float32 mm per
-        column, then grey pixels, then label pixels (one byte each).
+        column, then gray pixels, then label pixels (one byte each).
 
         fixes=True draws each voxel an automatic fix added as FIX_SHOWN + its fix code
         instead of its tissue (unless edited by hand), in either model. For show

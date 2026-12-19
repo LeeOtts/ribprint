@@ -2,7 +2,7 @@
 
 The bone step finds the whole spine as bone. Thick discs (most of the lower back)
 come out as gaps in it and are found as discs. Thin discs do not: in the upper
-back a healthy disc is only a few millimetres tall, and a disc worn or squashed
+back a healthy disc is only a few millimeters tall, and a disc worn or squashed
 flat (after an injury, say) can be thinner still, so the bone above and below
 blur together and the spine comes out as one solid column, with no sign of where
 one vertebra ends and the next begins.
@@ -15,7 +15,7 @@ blurred copy of the scan:
   1. The middle of the spine is followed up the scan (it can curve: scoliosis,
      or a hunched upper back), and the vertebral body is outlined in each slice.
   2. Each spot is scored by how much darker it is than the brightest bone a few
-     millimetres above it AND a few millimetres below it. Inside a vertebra
+     millimeters above it AND a few millimeters below it. Inside a vertebra
      (spongy bone, even when dark) there is no bright bone on both sides that
      close, so it scores low; a thin disc scores high.
   3. High-scoring spots that join up are judged as one line. It counts as a

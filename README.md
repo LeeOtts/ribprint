@@ -80,12 +80,12 @@ Run it on a scan (a DICOM folder, or one `.nrrd`, `.nii.gz` or `.mha` file) and 
 | `spine.stl` | the spine: the vertebrae with their arches and processes | ivory PLA |
 | `cartilage.stl` | costal cartilage **and** spinal discs (same material) | translucent yellow PLA |
 | `calcium.stl` | possible calcium buildup: spots inside cartilage or discs as bright as calcium | red PLA |
-| `metal.stl` | metal implants, only when the scan has any: screws, plates, rods, wires, clips | grey or silver PLA |
+| `metal.stl` | metal implants, only when the scan has any: screws, plates, rods, wires, clips | gray or silver PLA |
 | `all_parts.stl` | everything merged into one closed surface, for a one-color print | |
 | `viewer.html` | one-file 3D viewer to share: turn, zoom, hide parts, download the 3MF or STLs (slightly simplified copies; the files above have full detail) | |
 | `report.json` | what was found and fixed, and places worth checking by hand | |
 
-All parts are life size, in millimetres, and lined up with each other, so a
+All parts are life size, in millimeters, and lined up with each other, so a
 multi-color print lines up in the slicer. Bones you deleted in the app are left out
 of every file. After an export the app says if a file isn't watertight, or if
 `all_parts.stl` has separate pieces or hollows sealed inside a bone, so you know what
@@ -101,7 +101,7 @@ place, plus a fifth, **Metal**, when the scan has metal implants in it. The spin
 own part so you can hide it, print it alone or give it another color; it meets the ribs
 flush, so together they print just as one bone part would.
 The file suggests a filament for each part: 1 = bone and spine (ivory), 2 = cartilage and discs
-(translucent yellow), 3 = calcium (red), 4 = metal (grey). OrcaSlicer, PrusaSlicer and Cura use these.
+(translucent yellow), 3 = calcium (red), 4 = metal (gray). OrcaSlicer, PrusaSlicer and Cura use these.
 Bambu Studio starts every part on filament 1, so there you pick them yourself (below).
 
 - **Bambu Studio**: open the file (double-click it, drag it in, or File > Import). The
@@ -109,10 +109,10 @@ Bambu Studio starts every part on filament 1, so there you pick them yourself (b
   saved by other programs. Click **Objects** (next to *Global*, above the settings), open
   the model with its small arrow, then click the filament number next to **Bone**,
   **Spine**, **Cartilage and discs**, **Calcium buildup** and, if it's there, **Metal**,
-  and pick your ivory (bone and spine), yellow, red and grey.
+  and pick your ivory (bone and spine), yellow, red and gray.
 - **OrcaSlicer**: open the file (File > Import, or drag it in). Orca adds filaments 1, 2,
   3 (and 4 when there is metal) for you and the parts already use them: set filament 1 to
-  ivory, 2 to translucent yellow, 3 to red and 4 to grey. To change a part, click
+  ivory, 2 to translucent yellow, 3 to red and 4 to gray. To change a part, click
   **Objects**, then the filament number next to the part.
 - **PrusaSlicer**: open the file. When it asks *"load as a single object having multiple
   parts?"*, click **Yes** (No would drop the small parts onto the bed). The parts land on
@@ -181,7 +181,7 @@ a rib or vertebra) and sealed pinholes, rib ends made solid
 where they meet their cartilage, and bone or cartilage joined across a gap. What was
 left out (dye, shoulder blades, loose bits in the belly) stays out of both.
 
-In the app, tick **show automatic fixes** under the slices to color what the fixes
+In the app, check **show automatic fixes** under the slices to color what the fixes
 added (purple: filled, teal: sealed rib end, green: joined across a gap). To see the
 model without them, pick **As found, before the fixes** in step 4, then preview or
 export it as usual. Switching needs no new search, and your hand edits stay on top of
@@ -238,7 +238,7 @@ above). There is nothing to install first. Then:
 2. **Find bone and cartilage** again only if you want other settings: the sliders
    set how bright bone, cartilage and calcium must be. The shoulder blades, collar
    bones and arm bones are left out, so the model is the rib cage, spine and
-   breastbone; tick **Shoulder blades, collar bones and arms** to keep them. A yellow
+   breastbone; check **Shoulder blades, collar bones and arms** to keep them. A yellow
    box warns about scans the rules don't suit (a grainy, sharpened "lung" series, or
    a MIP series).
 3. **Touch up** on the front, side and top-down slices: *Paint* or *Erase* bone,
@@ -247,7 +247,7 @@ above). There is nothing to install first. Then:
    **Spots to check** (at the top of *Touch up*) counts the places where the search
    joined bone or cartilage across a gap, left a gap open, or found loose cartilage.
    **Show on the slices** puts the crosshairs on the first one, and **Next** and
-   **Previous** step through the rest. Untick **show colors** to see the scan itself
+   **Previous** step through the rest. Uncheck **show colors** to see the scan itself
    there: a gap can be real, or tissue too faint to find.
    **Delete a bone in 3D**: press **Click to delete** above the 3D view, point at a
    bone (it turns red), and click. Only that bone goes: ribprint splits the model into
@@ -296,7 +296,7 @@ GitHub for the list of ribprint versions, and if a newer release has been publis
 bottom right links to the download page. That request carries nothing about you, your
 computer or your scans (not even which version you have), it never interrupts a scan,
 and if you're offline you won't notice it. To turn it off, open **About** at the bottom
-right and untick **Check for a newer version when ribprint starts**. There's no
+right and turn off **Check for a newer version when ribprint starts**. There's no
 automatic update: you download the new version yourself.
 
 ## For developers: run from the source code
@@ -364,16 +364,16 @@ calm the noise, finds bone, then looks for cartilage-bright tissue touching bone
 the front of the chest, and discs as flat pads sandwiched between vertebrae.
 On scans with thick slices a disc is often only one slice tall, so ribprint also
 looks up and down the spine for thin layers darker than the bone above and below
-them, at the spine's centre line.
+them, at the spine's center line.
 
 **Vertebrae** (`ribprint/spine.py`): in the upper back a healthy disc is only a few
-millimetres tall, and a worn or squashed disc can be thinner still, so on CT the
+millimeters tall, and a worn or squashed disc can be thinner still, so on CT the
 bone above and below blur together and the spine looks like one solid column. A
 thin disc still shows as a thin dark line across the vertebral body, with the
 bright end plates of the two vertebrae right above and below it. ribprint follows
 the middle of the spine up the scan (it may curve, as with scoliosis), outlines the
 vertebral body, and scores each spot by how much darker it is than the brightest
-bone a few millimetres above it and below it. A joint between two vertebrae is a
+bone a few millimeters above it and below it. A joint between two vertebrae is a
 clearly dark, thin, roughly flat line (it may tilt up to 40°) across most of the
 body, with end plates right against it; that line becomes disc. Dark spots inside a
 vertebra (veins, fatty marrow) don't count, and a flat dark band of spongy bone in
@@ -428,7 +428,7 @@ from there through voxels of 2500 HU or more, then up to 1.5 mm through voxels o
 HU or more. Before bone and cartilage are looked for, the metal is filled in from the
 tissue around it, and the voxels next to it keep the lower of their own value and
 that, so the metal's glow doesn't become a shell of false bone. Metal at the skin or
-outside the body (ECG leads, cables, jewellery) is left out. Contrast dye where it is
+outside the body (ECG leads, cables, jewelry) is left out. Contrast dye where it is
 injected can be as bright as metal: metal-bright pieces lying in blood left out for
 dye are left out with it, and on any scan with dye the app warns that a metal part
 near the arm or neck veins may be dye.
@@ -445,7 +445,7 @@ themselves, and each part is given back the small volume the smoothing took.
 - Only metal implants are found. Plastic ones (PEEK cages and plates, used in some
   spine and rib surgeries) look much like soft tissue on CT, so they are not in the
   model, even when their metal screws are. Metal makes streaks on CT, so bone,
-  cartilage and discs within a few centimetres of it can show false holes or extra
+  cartilage and discs within a few centimeters of it can show false holes or extra
   bits. Very small metal can be missed on thick-slice scans and then shows as bone,
   and tooth enamel and fillings show as metal if the scan reaches the mouth.
 
@@ -462,7 +462,7 @@ themselves, and each part is given back the small volume the smoothing took.
   under the skin or right against a bone can stay. Use *Click to delete* or *Lasso
   delete* to remove it.
 - If fluid around a lung keeps it away from the ribs, check that no rib piece in the
-  upper back went out with the shoulder blades (tick the shoulders box to compare).
+  upper back went out with the shoulder blades (check the shoulders box to compare).
 - Sharpened "lung" series and MIP (maximum intensity) series give too much
   cartilage, and on a MIP the belly organs can come out as bone. The app warns about
   both. Use the plain soft-tissue series when there is one, or clean up with
@@ -478,7 +478,7 @@ themselves, and each part is given back the small volume the smoothing took.
   that are brighter than muscle are joined, which can hide a real separation. Faint,
   thin cartilage can also be missed, which can make a healthy rib tip look detached.
   The app marks every join (blue balls in 3D) and, with *Join small gaps in
-  cartilage* unticked, every gap it left open (pink balls). Green balls mark where
+  cartilage* unchecked, every gap it left open (pink balls). Green balls mark where
   bone was joined across a gap. In the model as found, the joins come out again and
   their balls show the gaps instead. `report.json` lists them too, and **Spots to
   check** steps through them on the slices. Check each marked spot against the slices.

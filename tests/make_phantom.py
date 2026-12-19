@@ -167,7 +167,7 @@ def build(seed=0, return_truth=False, defects=False, noise_sd=18.0, calcium=True
         paint_tube(vol, np.array([[0.0, 48.0, 93.75]]), 3.0, 400, truth=truth, label=5)
     if defects:
         # Real scans have thin, faint spots: ribs whose cortex blurs to ~150 HU and
-        # cartilage that fades to ~70 HU for a few millimetres.
+        # cartilage that fades to ~70 HU for a few millimeters.
         for side in (-1, 1):
             for i in (8, 9, 10):
                 z0 = 285 - (i - 1) * 17

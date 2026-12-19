@@ -43,9 +43,9 @@ def fake_chest(seed=1):
     join the breastbone through cartilage. Values are in Hounsfield units."""
     nz, ny, nx = 48, 110, 150
     sz, sy, sx = SPACING
-    cy, cx = ny * sy / 2, nx * sx / 2                     # body centre in mm
+    cy, cx = ny * sy / 2, nx * sx / 2                     # body center in mm
     y, x = np.mgrid[0:ny, 0:nx]
-    yy, xx = y * sy - cy, x * sx - cx                     # mm from the body centre (+y = back)
+    yy, xx = y * sy - cy, x * sx - cx                     # mm from the body center (+y = back)
     vol = np.full((nz, ny, nx), -1000, np.float32)
     vol[:, (xx / 135.0) ** 2 + (yy / 95.0) ** 2 <= 1] = -100   # fat under the skin
     vol[:, (xx / 125.0) ** 2 + (yy / 85.0) ** 2 <= 1] = 40     # muscle and organs

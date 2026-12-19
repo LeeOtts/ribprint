@@ -13,7 +13,7 @@ from skimage import measure
 def mask_to_mesh(mask: np.ndarray, spacing, smooth_iters: int = 15,
                  min_piece_ml: float = 0.1, origin_mm=(0.0, 0.0, 0.0)) -> trimesh.Trimesh | None:
     """Marching cubes on a 0/1 mask (padded so every surface closes), then
-    Taubin smoothing, which keeps the size. Output in millimetres, x/y/z = L/P/S.
+    Taubin smoothing, which keeps the size. Output in millimeters, x/y/z = L/P/S.
     Used for parts that stand alone (calcium spots); touching parts go through
     joined_meshes so they meet flush."""
     if not mask.any():
@@ -151,14 +151,14 @@ def smooth_together(pieces, shape, n_iter: int = 30, passband: float = 0.01,
 
     i = np.concatenate([a, b])
     j = np.concatenate([b, a])
-    ok = np.where(sheet[i], sheet[j], shared[j])   # outside uses outside neighbours; meeting faces their own
+    ok = np.where(sheet[i], sheet[j], shared[j])   # outside uses outside neighbors; meeting faces their own
     i, j = i[ok], j[ok]
     deg = np.bincount(i, minlength=n).astype(float)
     lap = sparse.csr_matrix((1.0 / deg[i], (i, j)), shape=(n, n))
     alone = deg == 0
     c = sinc_weights(n_iter, passband)
-    centre = pos.mean(0)
-    x0 = pos - centre
+    center = pos.mean(0)
+    x0 = pos - center
 
     def umbrella(y):
         d = lap @ y - y
@@ -169,7 +169,7 @@ def smooth_together(pieces, shape, n_iter: int = 30, passband: float = 0.01,
     for k in range(2, n_iter + 1):
         t_prev, t_cur = t_cur, 2.0 * t_cur - t_prev + umbrella(t_cur)
         out += c[k] * t_cur
-    pos = out + centre
+    pos = out + center
 
     if keep_volume:
         # each part gets back its own volume: its outside moves out along its
@@ -204,7 +204,7 @@ def joined_meshes(masks: dict, spacing, smooth_iters: int = 15, min_piece_ml: di
     """Surfaces for touching parts, e.g. {"bone": ..., "cartilage": ...}: they share
     the faces where they meet and are smoothed together, so a rib and its cartilage
     (or a vertebra and its disc) meet flush, with no rounded ends, groove, gap or
-    overlap, and a two-color print fits together. Output in millimetres,
+    overlap, and a two-color print fits together. Output in millimeters,
     x/y/z = L/P/S; a part with nothing in it comes back as None."""
     spacing = tuple(float(s) for s in spacing)
     vox_ml = float(np.prod(spacing)) / 1000.0
@@ -303,7 +303,7 @@ def print_meshes(masks, spacing, scale=1.0, smooth=15, progress=None):
                 cache.clear()
         gc.collect()
         # Concatenating closed meshes doubles every internal wall. Extract the
-        # outside of the labelled voxels instead, without filling real gaps.
+        # outside of the labeled voxels instead, without filling real gaps.
         union = masks["bone"] | masks["cartilage"] | masks["calcium"]
         if masks.get("metal") is not None:
             union |= masks["metal"]
@@ -390,7 +390,7 @@ def save_stls(placed, single, out_dir, report, log):
 
 def place_for_printing(meshes: dict, scale: float = 1.0) -> dict:
     """Scale every part together and move them as one so the lowest point sits on
-    the print bed (z=0), centred on x/y. Parts keep their positions relative to
+    the print bed (z=0), centerd on x/y. Parts keep their positions relative to
     each other, so a two-color print lines up in the slicer."""
     live = {k: m.copy() for k, m in meshes.items() if m is not None}
     if not live:

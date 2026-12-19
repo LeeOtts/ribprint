@@ -96,7 +96,7 @@ def check_file(got, placed, tol):
     assert all(c[1] is None for c in comps)
     lo = np.vstack([p["v"] for p in got["parts"].values()]).min(0) - got["move"]
     hi = np.vstack([p["v"] for p in got["parts"].values()]).max(0) - got["move"]
-    assert np.allclose((lo[:2] + hi[:2]) / 2 + got["move"][:2], threemf.BED_CENTRE, atol=tol)
+    assert np.allclose((lo[:2] + hi[:2]) / 2 + got["move"][:2], threemf.BED_CENTER, atol=tol)
     assert abs(lo[2] + got["move"][2]) < tol                       # standing on the bed
     for label, (key, color, slot) in want.items():
         p = got["parts"][label]
@@ -104,7 +104,7 @@ def check_file(got, placed, tol):
         assert closed(p["f"]), f"{label} has holes or flipped triangles"
         # exactly where it was, apart from the one move of the whole model onto the bed
         src = np.asarray(placed[key].vertices)
-        shift = got["move"] - np.r_[np.array(threemf.BED_CENTRE) - (src_lo(placed)[:2] + src_hi(placed)[:2]) / 2,
+        shift = got["move"] - np.r_[np.array(threemf.BED_CENTER) - (src_lo(placed)[:2] + src_hi(placed)[:2]) / 2,
                                      -src_lo(placed)[2]]
         assert np.allclose(shift, 0, atol=tol)
         # every corner in the file sits on a corner of the part, and the other way round

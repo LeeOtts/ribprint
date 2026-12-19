@@ -19,11 +19,11 @@ from __future__ import annotations
 import numpy as np
 from scipy import ndimage as ndi
 
-SPINE_CORE_MM = 11.0       # bone this close to the spine's centre line is always spine
+SPINE_CORE_MM = 11.0       # bone this close to the spine's center line is always spine
 SPINE_SIDE_MM = 45.0       # the spine's reach to each side (tips of the side processes)
-SPINE_FRONT_MM = 22.0      # ...in front of its centre line (front of the vertebral body)
+SPINE_FRONT_MM = 22.0      # ...in front of its center line (front of the vertebral body)
 SPINE_BACK_MM = 75.0       # ...behind it (tip of the back process)
-SLAB_MM = 30.0             # the centre line is found in slabs this tall, so a curved spine is followed
+SLAB_MM = 30.0             # the center line is found in slabs this tall, so a curved spine is followed
 SPINE_OFF_MIDDLE_MM = 40.0  # the spine is never farther than this from the middle of the bone from side
                             # to side (below the pelvis the densest bone is a thigh bone: not the spine)
 FRONT_SIDE_MM = 30.0       # within the chest, the breastbone's reach to each side of the middle line
@@ -78,19 +78,19 @@ class Pieces:
 
 
 def spine_line(bone: np.ndarray, spacing) -> np.ndarray | None:
-    """Centre of the spine (y, x) in every slice, or None if there is no clear
+    """Center of the spine (y, x) in every slice, or None if there is no clear
     spine. The spine is the bone that is there in slice after slice at the same
     spot; ribs slope, so they pile up far less when slices are stacked."""
     nz = bone.shape[0]
     sz, sy, sx = spacing
     slab = max(2, int(round(SLAB_MM / sz)))
     sig = (6.0 / sy, 6.0 / sx)
-    centres = []
+    centers = []
     prev = None
     for z0 in range(0, nz, slab):
         stack = bone[z0:z0 + slab].sum(0).astype(np.float32)
         if stack.max() < 0.6 * min(slab, nz - z0):
-            centres.append(None)
+            centers.append(None)
             continue
         dens = ndi.gaussian_filter(stack, sig)
         xs = np.flatnonzero(stack.sum(0))
@@ -101,17 +101,17 @@ def spine_line(bone: np.ndarray, spacing) -> np.ndarray | None:
             near = ((yy - prev[0]) * sy) ** 2 + ((xx - prev[1]) * sx) ** 2 <= 30.0 ** 2
             dens = np.where(near, dens, 0)
         if dens.max() <= 0:
-            centres.append(None)
+            centers.append(None)
             continue
         c = np.unravel_index(int(np.argmax(dens)), dens.shape)
-        centres.append(c)
+        centers.append(c)
         prev = c
-    known = [i for i, c in enumerate(centres) if c is not None]
+    known = [i for i, c in enumerate(centers) if c is not None]
     if not known:
         return None
     mids = np.array([min(z0 + slab / 2, nz - 1) for z0 in range(0, nz, slab)])
-    cy = np.interp(np.arange(nz), mids[known], [centres[i][0] for i in known])
-    cx = np.interp(np.arange(nz), mids[known], [centres[i][1] for i in known])
+    cy = np.interp(np.arange(nz), mids[known], [centers[i][0] for i in known])
+    cx = np.interp(np.arange(nz), mids[known], [centers[i][1] for i in known])
     return np.stack([cy, cx], 1)
 
 
@@ -204,7 +204,7 @@ def split_bone(bone: np.ndarray, spacing, progress=None, chest=None) -> tuple[np
     return ids, n, spine_id
 
 
-VERTEBRA_SEED_MM = 30.0    # bone this close to the spine's centre line is numbered by the joints above
+VERTEBRA_SEED_MM = 30.0    # bone this close to the spine's center line is numbered by the joints above
                            # and below it (the vertebral body); the rest of the spine follows on
 
 

@@ -42,7 +42,7 @@ const RibViewer = (() => {
   function stlBlob(list) {
     let total = 0; for (const p of list) total += p.mesh.nf;
     const buf = new ArrayBuffer(84 + 50 * total), dv = new DataView(buf);
-    const head = "ribprint model - units: millimetres";
+    const head = "ribprint model - units: millimeters";
     for (let i = 0; i < head.length; i++) dv.setUint8(i, head.charCodeAt(i));
     dv.setUint32(80, total, true);
     let o = 84;
@@ -188,7 +188,7 @@ const RibViewer = (() => {
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
 
-  // ---- small 4x4 maths (column-major) ----
+  // ---- small 4x4 math (column-major) ----
   function mul(a, b) { const o = new Float32Array(16);
     for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; }
   function persp(fovy, asp, n, f) { const t = 1 / Math.tan(fovy / 2), o = new Float32Array(16);
