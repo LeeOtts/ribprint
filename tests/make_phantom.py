@@ -71,11 +71,43 @@ def slipping_rib_cut(half_mm=3.0):
     return cut, mid - (half_mm + 4) * t, mid + (half_mm + 4) * t
 
 
-def build(seed=0, return_truth=False, defects=False, noise_sd=18.0, calcium=True, slipping_rib=False):
+# the disc the fake spinal plate spans: z 120-127.5 mm (discs start every 30 mm)
+PLATE_DISC_Z = 120.0
+
+
+def metal_parts():
+    """Masks of the fake scan's metal (see build(metal=True)): {"implant": mask, "skin": mask}."""
+    Z, Y, X = grid()
+    # plate: 2 mm thick, 14 mm wide, from 18 mm below to 25 mm above the disc's bottom,
+    # just in front of the vertebral bodies (their front is at y = 62 - 17 = 45 mm)
+    z0, z1 = PLATE_DISC_Z - 18, PLATE_DISC_Z + 25
+    plate = (np.abs(X) <= 7) & (Y >= 41.5) & (Y <= 44) & (Z >= z0) & (Z <= z1)
+    screws = np.zeros(plate.shape, bool)
+    for zc in (z0 + 7, z1 - 7):              # one level in each vertebra
+        for xc in (-3.5, 3.5):
+            screws |= ((X - xc) ** 2 + (Z - zc) ** 2 <= 2.0 ** 2) & (Y >= 41.5) & (Y <= 58)
+    # wire round the breastbone (sternum: |x| < 14, y = -84 +- 5), 1 mm thick
+    wz = 200.0
+    ring = np.sqrt((np.maximum(np.abs(X) - 14, 0) ** 2) + (np.maximum(np.abs(Y + 84) - 5, 0) ** 2))
+    wire = (np.abs(ring - 1.6) <= 1.0) & (np.abs(Z - wz) <= 1.2)
+    # ECG lead on the skin of the left chest: a thin cable lying along the body's outline
+    th = np.arctan2(Y, X)
+    edge = (X / 140) ** 2 + (Y / 98) ** 2
+    lead = (np.abs(np.sqrt(edge) - 1.0) <= 0.012) & (np.abs(th + 1.2) <= 0.25) & (np.abs(Z - 180) <= 1.5)
+    return {"implant": plate | screws | wire, "skin": lead}
+
+
+def build(seed=0, return_truth=False, defects=False, noise_sd=18.0, calcium=True, slipping_rib=False, metal=False):
     """noise_sd: CT noise in HU. ~15-25 is a normal-dose scan; 50-70 is a
     low-dose or thick-body scan, where thresholds start leaving holes.
     slipping_rib: the right rib-9 cartilage comes apart, with muscle in a ~6 mm gap
-    (as in slipping rib syndrome): a real separation that must never be joined."""
+    (as in slipping rib syndrome): a real separation that must never be joined.
+    metal: metal implants, many times brighter than bone (8000 HU, like titanium) before
+    the scanner's blur, then cut off at 3071 HU, where most scanners stop:
+    a plate on the front of the spine across one disc, held by two screws into each
+    vertebra (as after a spinal fusion), and a wire looped round the breastbone (as
+    after heart surgery); plus an ECG lead lying on the skin, which is not an implant.
+    Truth label 6 is implant metal, 7 the ECG lead."""
     rng = np.random.default_rng(seed)
     Z, Y, X = grid()
     vol = np.full((NZ, NY, NX), -1000.0, np.float32)
@@ -151,6 +183,10 @@ def build(seed=0, return_truth=False, defects=False, noise_sd=18.0, calcium=True
                 faint = np.zeros_like(vol)
                 paint_tube(faint, seg, 4.9, 1)
                 vol[faint > 0] = np.where(truth[faint > 0] == 2, 72, vol[faint > 0])
+    if metal:
+        for kind, part in metal_parts().items():
+            vol[part] = 8000
+            truth[part] = 6 if kind == "implant" else 7
     if slipping_rib:
         cut = slipping_rib_cut()[0] & (truth == 2)
         vol[cut], truth[cut] = 45, 0
@@ -160,6 +196,8 @@ def build(seed=0, return_truth=False, defects=False, noise_sd=18.0, calcium=True
     # then scale it back up to the target strength.
     noise = ndi.gaussian_filter(rng.normal(0, 1, vol.shape).astype(np.float32), 0.8)
     vol += noise * (noise_sd / noise.std())
+    if metal:
+        vol = np.minimum(vol, 3071.0)       # where most scanners stop
     return (vol, truth) if return_truth else vol
 
 

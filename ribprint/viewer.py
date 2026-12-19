@@ -18,8 +18,10 @@ import numpy as np
 PART_STYLE = {
     # name: (label, colour, opacity, print note)
     "bone": ("Bone", "#EDE6D0", 1.0, "ivory"),
+    "spine": ("Spine", "#EDE6D0", 1.0, "ivory"),
     "cartilage": ("Cartilage and discs", "#F2C94C", 0.55, "translucent yellow"),
     "calcium": ("Calcium buildup", "#D62828", 1.0, "red"),
+    "metal": ("Metal (screws, plates, wires)", "#7D8794", 1.0, "grey or silver"),
     # marks shown in the app's 3D preview only, never printed
     "joins": ("Cartilage joined across a gap: check here", "#2F9BFF", 1.0, ""),
     "gaps": ("Possible cartilage gap: check here", "#FF3FD2", 1.0, ""),
@@ -27,10 +29,20 @@ PART_STYLE = {
     "bone_gaps": ("Gap in bone (joined in the model with fixes): check here", "#22C55E", 1.0, ""),
 }
 # filament / extruder number for each part in the .3mf files (always the same, so
-# filament 3 is always the red one)
-SLOTS = {"bone": 1, "cartilage": 2, "calcium": 3}
-MAX_FACES = {"bone": 300_000, "cartilage": 120_000, "calcium": None}
+# filament 3 is always the red one and 4 the grey one)
+SLOTS = {"bone": 1, "spine": 1, "cartilage": 2, "calcium": 3, "metal": 4}
+MAX_FACES = {"bone": 220_000, "spine": 120_000, "cartilage": 120_000, "calcium": None, "metal": None}
 SINGLE_MAX_FACES = 400_000    # the one-colour surface the viewer can download (all_parts.stl)
+
+
+def colours_note(discs: int, calcium: int, metal: bool = False) -> str:
+    """The line under the model in viewer.html: what was found and the suggested colours."""
+    found = f"{discs} spinal discs and {calcium} possible calcium spot(s) found"
+    if metal:
+        found += ", and metal (screws, plates or wires; plastic implants don't show on CT)"
+    return (found + ". Suggested print colours: bone and spine ivory, cartilage and discs translucent yellow, calcium red"
+            + (", metal grey" if metal else "") + ". The colours are print materials: they can't show an injury "
+            "or healing.")
 
 
 def _pack(mesh) -> str:
@@ -96,7 +108,7 @@ def parts_payload(meshes: dict, max_faces: dict | None = None, face_ids=None) ->
         m = split_creases(m)          # keeps the triangles in the same order
         label, color, opacity, print_note = PART_STYLE.get(name, (name.title(), "#BBBBBB", 1.0, ""))
         parts.append({"name": name, "label": label, "color": color, "opacity": opacity,
-                      "printNote": print_note, "slot": SLOTS.get(name, len(SLOTS) + 1), "data": _pack(m)})
+                      "printNote": print_note, "slot": SLOTS.get(name, max(SLOTS.values()) + 1), "data": _pack(m)})
         if ids is not None:
             raw = np.asarray(ids, dtype=np.uint32).tobytes()
             parts[-1]["ids"] = base64.b64encode(gzip.compress(raw, 6)).decode("ascii")
@@ -106,7 +118,7 @@ def parts_payload(meshes: dict, max_faces: dict | None = None, face_ids=None) ->
 
 def build_viewer(meshes: dict, out_path: str, title: str = "3D model from CT scan",
                  note: str = "", single=None) -> dict:
-    """meshes: {'bone': trimesh, 'cartilage': trimesh, 'calcium': trimesh}, already
+    """meshes: {'bone': trimesh, 'cartilage': trimesh, 'calcium': trimesh, 'metal': trimesh}, already
     placed for printing (mm). Writes out_path, returns a small summary."""
     parts, summary = parts_payload(meshes)
     if single is not None and len(single.faces) > SINGLE_MAX_FACES:
@@ -254,7 +266,7 @@ __VIEWER_CORE__
     }
     const mf = document.createElement("button"); mf.className = "primary";
     mf.textContent = "All parts, one colour each (.3mf)";
-    mf.title = "One file for Bambu Studio, OrcaSlicer, PrusaSlicer or Cura: bone, cartilage and calcium as separate parts, lined up, so each gets its own filament. " +
+    mf.title = "One file for Bambu Studio, OrcaSlicer, PrusaSlicer or Cura: bone, cartilage, calcium and any metal as separate parts, lined up, so each gets its own filament. " +
       "Made from this viewer's copy of the model, which is slightly simplified; the ribprint app's own export has full detail.";
     mf.onclick = async () => {
       const was = mf.textContent; mf.disabled = true; mf.textContent = "Making the 3MF…";

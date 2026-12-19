@@ -271,6 +271,12 @@ def make_handler(app: App):
                         # since, else none: the page builds a new one
                         app.preview_parts = r["parts"]
                     return self._json({"changed": r["changed"], "model": S.model, "kept": r["parts"] is not None})
+                if p == "/api/fix_keep":
+                    # how many pieces of each kind of automatic fix to keep; {} = all, as set automatically.
+                    # The slices show the change at once; the 3D preview is out of date until rebuilt.
+                    keep = data.get("keep") if isinstance(data, dict) else None
+                    return self._json({"fix_sliders": S.set_fix_keep(keep if isinstance(keep, dict) else None),
+                                       "model": S.model})
                 if p == "/api/paint":
                     n = S.paint(data["axis"], data["i"], data["points"], data["radius_mm"],
                                 data["label"], data.get("depth", 1))

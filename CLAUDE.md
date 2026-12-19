@@ -53,6 +53,10 @@ syndrome, looking at a model of their own body.
   live `peek` view read-only, holding masks only through `weakref`.
 - **Changing segmentation defaults:** synthetic phantoms aren't enough. Compare full,
   uncropped runs on real scans locally (never committed) before changing thresholds.
+- **Vertebrae (`spine.py`):** joints are only drawn where a dark line between end plates
+  is seen (`find_joints`); never invent one to make the spacing look regular. Where no
+  disc shows, vertebrae stay joined and `_check_spacing` notes it. The spine is its own
+  mesh part ("spine", same filament as bone), split at mesh time from the bone mask.
 - **Mesh joins (`mesh.py`):** touching parts (bone, cartilage and discs) go through
   `joined_meshes`/`smooth_together` (shared vertices, windowed-sinc smoothing), so
   multi-colour 3MF parts meet flush without shrinking.

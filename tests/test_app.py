@@ -169,7 +169,8 @@ def test_app_flow():
         # clicking one rib deletes that rib only, not the spine and every rib joined to it
         bone = s.labels() == 1
         pc = s.ensure_pieces()
-        assert "spine" in pc.names and pc.names.count("bone") >= 20, pc.names
+        # (the spine comes split into its vertebrae, at the joints found between them)
+        assert pc.names.count("vertebra") >= 10 and pc.names.count("bone") >= 20, pc.names
         rib = max((i for i, n in enumerate(pc.names) if n == "bone"), key=lambda i: pc.ml[i] if pc.ml[i] < 30 else 0)
         rz, ry, rx = np.unravel_index(int(pc.voxels(rib, bone.shape)[0]), bone.shape)
         r = s.delete_blob("z", rz, rx, ry)
@@ -177,17 +178,21 @@ def test_app_flow():
         gone = bone & (s.labels() == 0)
         assert gone.sum() == r["deleted"] and r["deleted"] < 0.05 * bone.sum()
         assert s.undo() and s.last_undone_piece == rib and (s.labels() == 1).sum() == bone.sum()
-        # the spine is big: the app asks first
-        spine = pc.names.index("spine")
-        assert s.delete_piece(spine, s.pieces_gen)["needs_confirm"]
-        assert s.delete_piece(spine, s.pieces_gen - 1)["stale"]      # numbers from an older split
+        # clicking a vertebra deletes that vertebra only
+        spine_ml = sum(pc.ml[i] for i, n in enumerate(pc.names) if n == "vertebra")
+        verts = [i for i, n in enumerate(pc.names) if n == "vertebra"]
+        vert = verts[len(verts) // 2]
+        r = s.delete_piece(vert, s.pieces_gen, force=True)
+        assert r["deleted"] > 0 and r["label"] == "vertebra" and r["ml"] < 0.15 * spine_ml, (r, spine_ml)
+        assert s.undo() and (s.labels() == 1).sum() == bone.sum()
+        assert s.delete_piece(vert, s.pieces_gen - 1)["stale"]      # numbers from an older split
         # keep a height band (finding tissues again keeps a band set by hand), preview, export
         s.set_range(20, 120)
         assert s.range_by_hand
         got = {}
         s.preview(lambda parts: got.update(parts={p["name"]: p for p in parts})); wait(s)
         marks = {"joins", "bone_joins"}           # balls where cartilage or bone was joined across a gap
-        assert set(got["parts"]) - marks == {"bone", "cartilage", "calcium"}, set(got["parts"])
+        assert set(got["parts"]) - marks == {"bone", "spine", "cartilage", "calcium"}, set(got["parts"])
 
         def any_in_range(joins):
             return any(20 <= (g["from_voxel"][0] + g["to_voxel"][0]) / 2 < 120 for g in joins)
@@ -203,8 +208,10 @@ def test_app_flow():
             ids = np.frombuffer(gzip.decompress(base64.b64decode(part["ids"])), np.uint32)
             assert (ids > 0).mean() > 0.99, name
             kinds = {names[i] for i in set(ids.tolist()) if i}
-            assert kinds <= ({"bone", "spine"} if name == "bone" else {"cartilage", "disc"} if name == "cartilage"
-                             else {"calcium"}), (name, kinds)
+            assert kinds <= ({"bone", "spine", "vertebra"} if name in ("bone", "spine")
+                             else {"cartilage", "disc"} if name == "cartilage" else {"calcium"}), (name, kinds)
+            if name == "spine":         # the spine part is the vertebrae, as the click split has them
+                assert (np.isin(ids, [i for i, n in enumerate(names) if n == "vertebra"])).mean() > 0.9
         some_rib = next(i for i, n in enumerate(names) if n == "bone")
         r = s.delete_piece(some_rib, s.preview_info["gen"])
         assert r["deleted"] > 0 and r["gen"] == s.preview_info["gen"]
@@ -215,7 +222,8 @@ def test_app_flow():
         # each export goes into a new folder of its own, named from the title and time
         out = s.job["result"]["folder"]
         assert os.path.dirname(out) == where and os.path.basename(out).startswith("Test 20"), out
-        for f in ("bone.stl", "cartilage.stl", "calcium.stl", "all_parts.stl", "viewer.html", "report.json"):
+        for f in ("bone.stl", "spine.stl", "cartilage.stl", "calcium.stl", "all_parts.stl", "viewer.html",
+                  "report.json"):
             assert os.path.getsize(os.path.join(out, f)) > 0, f
         for f in os.listdir(out):
             data = open(os.path.join(out, f), "rb").read()
@@ -230,7 +238,7 @@ def test_app_flow():
         for bad in ("DOE", "JANE", "FAKE12345", "Fake Hospital", tmp, "scan"):
             assert bad not in log.replace("opened a scan", "").replace("Scan:", ""), bad
         assert json.load(open(os.path.join(out, "report.json")))["edit_history"][0]["action"] == "opened a scan"
-        # the 3MF holds the three parts, named, and no patient details (its insides are zipped)
+        # the 3MF holds the four parts, named, and no patient details (its insides are zipped)
         import trimesh
         import zipfile
         from test_threemf import read_3mf
@@ -239,7 +247,7 @@ def test_app_flow():
             inside = b"".join(z.read(n) for n in z.namelist())
         assert b"DOE^JANE" not in inside and b"FAKE12345" not in inside and b"Fake Hospital" not in inside
         got = read_3mf(f3)
-        assert set(got["parts"]) == {"Bone", "Cartilage and discs", "Calcium buildup"}
+        assert set(got["parts"]) == {"Bone", "Spine", "Cartilage and discs", "Calcium buildup"}
         bone = got["parts"]["Bone"]
         before = trimesh.Trimesh(bone["v"], bone["f"]).volume
         # a rib deleted by clicking is left out of the 3MF as well
@@ -635,6 +643,57 @@ def test_gap_marks_show_but_never_print():
     assert not s.job["error"] and "names" in s.preview_info and "size_mm" not in s.preview_info
 
 
+def test_metal_is_its_own_part():
+    """Metal (label 5) is its own part everywhere: the 3D preview (where the Metal button
+    only hides it from view), a click deletes one metal piece and nothing else, and the
+    export saves metal.stl and a 4th, grey part in the 3MF. The quick preview keeps a
+    wire one voxel thin."""
+    import zipfile
+    from ribprint import scan_io
+    from ribprint.app.session import NO_EDIT
+    s = Session()
+    s.scan = scan_io.Scan(hu=np.zeros((40, 40, 60), np.float32), spacing=(1.0, 1.0, 1.0), origin=(0, 0, 0))
+    s.auto = np.zeros((40, 40, 60), np.uint8)
+    s.auto[10:30, 10:30, 5:25] = 1                     # a block of bone (a vertebra)...
+    s.auto[18:22, 18:22, 2:20] = 5                     # ...with a screw in it, its head sticking out
+    s.auto[15:25, 15:25, 32:50] = 2                    # cartilage
+    s.edits = np.full(s.auto.shape, NO_EDIT, np.uint8)
+    s.z_range, s.settings = (0, 40), seg.Settings()
+    s.extra = {"metal": {"pieces": 1, "ml": 0.29}}
+    got = []
+    s.preview(got.append)
+    wait(s)
+    parts = {p["name"]: p for p in got[0]}
+    assert set(parts) == {"bone", "cartilage", "metal"} and "ids" in parts["metal"], set(parts)
+    assert parts["metal"]["slot"] == 4 and parts["metal"]["color"] == "#7D8794"
+    with tempfile.TemporaryDirectory() as tmp:
+        s.export(tmp, "metal test")
+        wait(s)
+        out = s.job["result"]["folder"]
+        rep = json.load(open(os.path.join(out, "report.json")))
+        assert "metal.stl" in os.listdir(out) and rep["parts"]["metal"]["watertight"]
+        assert rep["print_3mf"]["parts"] == ["bone", "cartilage", "metal"]
+        assert abs(rep["parts"]["metal"]["volume_ml"] - 0.288) < 0.05
+        assert "PEEK" in rep["metal_note"]
+        with zipfile.ZipFile(os.path.join(out, "print_model.3mf")) as z:
+            cfg = z.read("Metadata/model_settings.config").decode()
+        assert 'value="Metal (screws, plates, wires)"' in cfg and 'key="extruder" value="4"' in cfg
+        html = open(os.path.join(out, "viewer.html"), encoding="utf-8").read()
+        assert "metal grey" in html and "plastic implants" in html
+    # a click on the screw deletes the screw only, and says what it was
+    pc = s.ensure_pieces()
+    r = s.delete_piece(pc.at(20, 20, 3), s.pieces_gen, force=True)
+    assert r["deleted"] == 4 * 4 * 18 and r["label"] == "metal", r
+    lab = s.labels()
+    assert not (lab == 5).any() and (lab == 1).sum() == 20 * 20 * 20 - 4 * 4 * 15
+    # the quick preview keeps a one-voxel wire, as metal, even through bone
+    big = np.zeros((20, 20, 20), np.uint8)
+    big[4:16, 4:16, 4:16] = 1
+    big[:, 9, 9] = 5
+    h = _halve(big)
+    assert (h == 5).any(axis=(1, 2)).all()
+
+
 def test_switching_back_shows_the_kept_3d_model():
     """Switching to the other model and back shows the 3D preview kept from before at
     once, with the same bone numbers, but only while nothing has changed: after an edit
@@ -862,8 +921,10 @@ def test_one_search_two_models():
         assert ra["fixes_ml"] == rb["fixes_ml"] == ml
         assert "not from an injury" in open(os.path.join(b, "viewer.html"), encoding="utf-8").read()
         assert "not from an injury" not in open(os.path.join(a, "viewer.html"), encoding="utf-8").read()
-        va = trimesh.load(os.path.join(a, "bone.stl")).volume
-        vb = trimesh.load(os.path.join(b, "bone.stl")).volume
+        def bone_ml(d):     # the ribs and other bone, plus the spine (its own part)
+            return sum(trimesh.load(os.path.join(d, f)).volume for f in ("bone.stl", "spine.stl")
+                       if os.path.exists(os.path.join(d, f)))
+        va, vb = bone_ml(a), bone_ml(b)
         assert vb < va, (va, vb)
 
 
@@ -1072,6 +1133,189 @@ def test_log_is_capped_and_crashes_are_caught():
         assert r.stdout.split() == ["True", "True"], (r.stdout, r.stderr)
 
 
+def test_fix_pieces_shortest_first():
+    """Each kind of fix is split into its separate pieces, shortest first, so turning a
+    fix down takes its biggest pieces out first, and every voxel is in exactly one piece."""
+    shape = (30, 30, 60)
+    fixes = np.zeros(shape, np.uint8)
+    fixes[5:8, 5:8, 5:25] = seg.FIX_BRIDGED          # a 20 voxel long bridge
+    fixes[20, 20, 40:44] = seg.FIX_BRIDGED           # a 4 voxel one
+    fixes[10, 10, 50] = seg.FIX_BRIDGED              # a single voxel...
+    fixes[11, 11, 51] = seg.FIX_BRIDGED | seg.FIX_WAS_CARTILAGE    # ...touching another at a corner
+    fixes[25, 25, 5:10] = seg.FIX_FILLED
+    fp = seg.fix_pieces(fixes, (1.0, 1.0, 1.0))
+    b = fp["bridged"]
+    assert len(b["length_mm"]) == 3 and list(b["starts"]) == [0, 2, 6, 6 + 180], b["starts"]
+    assert list(b["length_mm"]) == sorted(b["length_mm"]) and abs(b["length_mm"][-1] - 20) < 1e-6
+    assert set(b["idx"][:2].tolist()) == {np.ravel_multi_index((10, 10, 50), shape),
+                                          np.ravel_multi_index((11, 11, 51), shape)}
+    assert sorted(b["idx"].tolist()) == np.flatnonzero((fixes & seg.FIX_KIND) == seg.FIX_BRIDGED).tolist()
+    assert len(fp["filled"]["length_mm"]) == 1 and len(fp["joined"]["length_mm"]) == 0
+    assert seg.fix_piece_at(b, (6, 6, 10), shape) == 2 and seg.fix_piece_at(b, (20, 21, 41), shape) == 1
+    assert seg.fix_piece_at(b, (0, 0, 0), shape) == -1
+
+
+def test_fix_sliders():
+    """One slider per kind of automatic fix. All the way up is the model with the fixes,
+    exactly; all the way down is the model as found, exactly; in between, the biggest
+    pieces go first. The same search, hand edits stay on top, a 3D preview from before
+    is never shown as the model, and the print files and report say what was turned down."""
+    import trimesh
+    from ribprint import scan_io
+    from ribprint.app.session import NO_EDIT, Busy, TURNED_DOWN_NOTE
+    vol = R.build(seed=1, noise_sd=18, shoulders=True)     # has all four kinds of fix
+    s = Session()
+    s.scan = scan_io.Scan(hu=vol, spacing=(R.SZ, R.SY, R.SX), origin=(0, 0, 0))
+    s.edits = np.full(vol.shape, NO_EDIT, np.uint8)
+    s.z_range = (0, vol.shape[0])
+    s.find_tissues({}); wait(s)
+    st = s.info()["fix_sliders"]
+    assert st["auto"] and st["joins_off"] == {"cartilage_joins": [], "bone_joins": []}
+    kinds = st["kinds"]
+    assert all(k["total"] > 0 and k["kept"] == k["total"] for k in kinds.values()), kinds
+    for name, k in kinds.items():
+        assert abs(sum(k["ml"]) - s.extra["fixes_ml"][name]) < 0.05 + 0.01 * s.extra["fixes_ml"][name]
+    fixed = s.labels().copy()
+    s.set_model("found")
+    found = s.labels().copy()
+    s.set_model("fixed")
+    assert (s.labels() == fixed).all() and s.auto is s.auto_fixed
+
+    # all the way down: exactly the model as found
+    v0 = s.model_version
+    s.set_fix_keep({k: 0 for k in kinds})
+    assert (s.labels() == found).all() and s.model_version > v0
+    assert len(s.joins_off()["bone_joins"]) == len(s.extra["bone_joins"])
+    assert len(s.joins_off()["cartilage_joins"]) == len(s.extra["cartilage_joins"])
+    # back up: exactly the model with the fixes, and the history keeps one step for it
+    s.set_fix_keep(None)
+    assert (s.labels() == fixed).all() and s.auto is s.auto_fixed and s.info()["fix_sliders"]["auto"]
+    assert s.history[-1]["action"] == "put the automatic fixes back as set automatically"
+
+    # in between: filled bone turned down step by step takes the longest pieces out first
+    fp = s.fix_pieces()["filled"]
+    total = len(fp["length_mm"])
+    counts = []
+    for n in (total, (3 * total) // 4, total // 2, total // 4, 0):
+        s.set_fix_keep({"filled": n})
+        lab = s.labels()
+        counts.append(int((lab == 1).sum()))
+        gone = fp["idx"][fp["starts"][n]:]
+        kept = fp["idx"][:fp["starts"][n]]
+        assert (lab.reshape(-1)[gone] == 0).all() and (lab.reshape(-1)[kept] == 1).all()
+        other = np.ones(lab.size, bool)
+        other[gone] = False
+        assert (lab.reshape(-1)[other] == fixed.reshape(-1)[other]).all()     # nothing else moves
+        if 0 < n < total:
+            assert fp["length_mm"][n - 1] <= fp["length_mm"][n]
+    assert counts == sorted(counts, reverse=True) and counts[0] > counts[-1], counts
+    # one history step while dragging, not one per move
+    assert [h["action"] for h in s.history[-2:]] == ["put the automatic fixes back as set automatically",
+                                                     "set the automatic fixes"]
+    assert s.history[-1]["filled"] == f"0 of {total} pieces"
+
+    # a 3D preview built before a slider moves is out of date, never shown as the model
+    s.set_fix_keep(None)
+    s.preview(lambda parts: None); wait(s)
+    assert s.preview_current()
+    s.set_fix_keep({"sealed": 1})
+    assert not s.preview_current() and "size_mm" not in s.preview_info
+    # gap marks: bone joins turned down show as gaps, as in the model as found
+    s.preview(lambda parts: None); wait(s)
+    s.set_fix_keep({"bridged": 0})
+    marks = s._gap_marks()
+    assert "bone_gaps" in marks and "bone_joins" not in marks, marks.keys()
+    s.set_fix_keep(None)
+    marks = s._gap_marks()
+    assert "bone_joins" in marks and "bone_gaps" not in marks, marks.keys()
+
+    # allowed while the 3D preview is built (it then shows as out of date), never during other steps
+    s.job.update(busy=True, task="exporting")
+    try:
+        s.set_fix_keep({"filled": 0})
+        raise AssertionError("changed while exporting")
+    except Busy:
+        pass
+    s.job.update(busy=True, task="building the 3D preview")
+    s.set_fix_keep({"filled": 0})
+    s.job.update(busy=False, task="")
+    s.set_fix_keep(None)
+
+    # a kept 3D preview of the model with the fixes isn't brought back after its sliders change
+    s.preview(lambda parts: None); wait(s)
+    assert s.set_model("found", shown=[{"name": "bone"}])["changed"]
+    assert "fixed" in s._kept_previews
+    s.set_fix_keep({"joined": 0})
+    assert (s.labels() == found).all()                 # the model as found doesn't change
+    assert s.set_model("fixed")["parts"] is None       # the kept one no longer shows this model
+    s.set_fix_keep(None)
+
+    # hand edits stay on top
+    z, y, x = (int(v) for v in np.argwhere(fixed == 1)[len(np.argwhere(fixed == 1)) // 2])
+    assert s.paint("z", z, [[x, y]], 2.0, 2) > 0
+    edited = s.edits != NO_EDIT
+    s.set_fix_keep({k: 0 for k in kinds})
+    assert (s.labels()[edited] == 2).all()
+    s.set_fix_keep(None)
+    assert s.undo()
+
+    # print files and report say what was turned down; all the way up says "automatically"
+    with tempfile.TemporaryDirectory() as tmp:
+        s.export(tmp, "auto"); wait(s)
+        a = s.job["result"]["folder"]
+        assert s.job["result"]["turned_down"] == []
+        s.set_fix_keep({"filled": 0, "bridged": 0})
+        s.export(tmp, "down"); wait(s)
+        b = s.job["result"]["folder"]
+        assert s.job["result"]["turned_down"] == ["filled bone insides and pinholes", "bone joined across gaps"]
+        ra, rb = (json.load(open(os.path.join(d, "report.json"))) for d in (a, b))
+        assert "model_note" not in ra and all(v["set"] == "automatically" for v in ra["fix_sliders"].values())
+        assert rb["fix_sliders"]["filled"] == {"pieces_kept": 0, "pieces_found": total, "longest_kept_mm": 0.0,
+                                               "ml_kept": 0.0, "ml_left_out": rb["fix_sliders"]["filled"]["ml_left_out"],
+                                               "set": "by hand"}
+        assert rb["fix_sliders"]["sealed"]["set"] == "automatically"
+        assert "not from an injury" in rb["model_note"] and "turned down by hand" in rb["model_note"]
+        assert len(rb["fix_joins_left_open"]["bone_joins"]) == len(rb["bone_joins"])
+        assert "turned down by hand" in open(os.path.join(b, "viewer.html"), encoding="utf-8").read()
+        assert "turned down by hand" not in open(os.path.join(a, "viewer.html"), encoding="utf-8").read()
+        assert TURNED_DOWN_NOTE.split("(")[0] in rb["model_note"]
+        # the ribs and other bone, plus the spine (its own part)
+        va, vb = (sum(trimesh.load(os.path.join(d, f)).volume for f in ("bone.stl", "spine.stl")
+                      if os.path.exists(os.path.join(d, f))) for d in (a, b))
+        assert vb < va, (va, vb)
+    # a new search starts with every fix as set automatically
+    s.find_tissues({}); wait(s)
+    assert s.fix_keep == {} and s.info()["fix_sliders"]["auto"] and s.auto is s.auto_fixed
+
+
+def test_delete_with_a_fix_turned_down_takes_its_hidden_fixes():
+    """A bone deleted while its filled inside is turned down stays deleted when that fix is
+    turned back up: the hidden inside goes with it. Other bones keep theirs."""
+    from ribprint import scan_io
+    from ribprint.app.session import NO_EDIT
+    s = Session()
+    shape = (40, 40, 60)
+    s.scan = scan_io.Scan(hu=np.zeros(shape, np.float32), spacing=(1.0, 1.0, 1.0), origin=(0, 0, 0))
+    lab = np.zeros(shape, np.uint8)
+    lab[10:30, 10:30, 5:20] = 1
+    lab[10:30, 10:30, 35:50] = 1
+    fixes = np.zeros(shape, np.uint8)
+    fixes[13:27, 13:27, 8:17] = seg.FIX_FILLED
+    fixes[13:27, 13:27, 38:47] = seg.FIX_FILLED
+    s.auto_fixed, s.fixes = lab, fixes
+    s.auto = s._model_labels()
+    s.edits = np.full(shape, NO_EDIT, np.uint8)
+    s.z_range, s.settings, s.extra = (0, 40), seg.Settings(), {}
+    s.set_fix_keep({"filled": 0})
+    pc = s.ensure_pieces()
+    r = s.delete_piece(pc.at(10, 10, 5), s.pieces_gen, force=True)
+    assert r["deleted"] == 20 * 20 * 15, r
+    s.set_fix_keep(None)
+    now = s.labels()
+    assert not now[:, :, :25].any() and (now[:, :, 30:] == lab[:, :, 30:]).all()
+    assert s.undo() and (s.labels() == lab).all()
+
+
 def tlog_name():
     from ribprint import tlog
     return tlog.LOG_NAME
@@ -1089,7 +1333,11 @@ if __name__ == "__main__":
     test_empty_preview_says_so()
     test_old_model_not_served_after_opening_another_scan()
     test_gap_marks_show_but_never_print()
+    test_metal_is_its_own_part()
     test_one_search_two_models()
+    test_fix_pieces_shortest_first()
+    test_fix_sliders()
+    test_delete_with_a_fix_turned_down_takes_its_hidden_fixes()
     test_switching_back_shows_the_kept_3d_model()
     test_delete_in_the_model_as_found_takes_its_hidden_fixes()
     test_delete_never_takes_found_tissue_through_paint()

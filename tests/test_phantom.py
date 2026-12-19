@@ -80,12 +80,13 @@ def test_files_and_privacy():
         assert "PatientName" in scan.phi_found
         out = os.path.join(tmp, "out")
         rep = pipeline.convert(src, out, region="whole", log=lambda *a: None)
-        for name in ("bone", "cartilage", "calcium"):
+        for name in ("bone", "spine", "cartilage", "calcium"):
             assert rep["parts"][name]["watertight"], name
         assert rep["calcium_spots_found"] >= 4
         assert rep["spinal_discs_found"] >= 9
         assert rep["warnings"] == [] and "shoulders_ml" in rep["left_out"]
-        assert rep["print_3mf"]["parts"] == ["bone", "cartilage", "calcium"]
+        assert rep["print_3mf"]["parts"] == ["bone", "spine", "cartilage", "calcium"]
+        assert os.path.exists(os.path.join(out, "spine.stl")) and isinstance(rep["vertebra_joints"], list)
         # the one-colour file is one closed outside surface, the size the report says
         assert rep["single_colour"]["watertight"]
         assert all("not watertight" not in w for w in rep["print_warnings"])
@@ -437,6 +438,90 @@ def test_slipping_rib_gaps(verbose=False):
         print(f"slipping rib: ends apart; {len(joins)} faint spot(s) joined, or listed as open when joining is off")
 
 
+def test_metal_found_as_its_own_part(verbose=False):
+    """Metal implants (a plate and screws on the spine, a wire round the breastbone) are
+    found as their own part, at their true size, and never as bone; the metal's glow
+    doesn't turn into a shell of false bone around them; the bone, discs, cartilage and
+    calcium around them come out as on the same chest without metal; and an ECG lead on
+    the skin is left out (make_phantom.py, metal=True)."""
+    vol, truth = make_phantom.build(return_truth=True, metal=True, noise_sd=25)
+    plain = make_phantom.build(metal=False, noise_sd=25)
+    m = segment.segment(vol, SP)
+    p = segment.segment(plain, SP)
+    off = segment.segment(vol, SP, segment.Settings(find_metal=False))
+    implant, lead = truth == 6, truth == 7
+    near = (ndi.distance_transform_edt(~implant, sampling=SP) <= 6.0) & ~implant
+    tb = np.isin(truth, (1, 3))
+    r = {
+        "metal_found": (m["metal"] & implant).sum() / implant.sum(),
+        "metal_precision": (m["metal"] & ndi.binary_dilation(implant)).sum() / max(m["metal"].sum(), 1),
+        "metal_pieces": m["metal_info"]["pieces"],
+        "metal_as_bone": int((m["bone"] & implant).sum()),
+        "lead_kept": int(((m["metal"] | m["bone"]) & lead).sum()),
+        "false_bone_near": int((m["bone"] & near & ~tb).sum()),
+        "false_bone_near_plain": int((p["bone"] & near & ~tb).sum()),
+        "false_bone_near_metal_off": int((off["bone"] & near & ~tb).sum()),
+        "bone_near_found": (m["bone"] & near & tb).sum() / (near & tb).sum(),
+    }
+    if verbose:
+        print("metal: " + ", ".join(f"{a} {v:.3f}" if isinstance(v, float) else f"{a} {v}" for a, v in r.items()))
+    assert r["metal_found"] > 0.95 and r["metal_precision"] > 0.98
+    assert r["metal_pieces"] == 2            # the plate with its screws, and the wire
+    # only the blurred edges of screw tips inside a vertebra, which the bone around them takes
+    assert r["metal_as_bone"] < 0.03 * implant.sum() and r["lead_kept"] == 0
+    assert m["metal_info"]["skin_ml"] > 0
+    # at most a voxel's worth more bone than without metal, and far less than when metal isn't looked for
+    extra = r["false_bone_near"] - r["false_bone_near_plain"]
+    assert extra < 0.15 * (r["false_bone_near_metal_off"] - r["false_bone_near_plain"]), r
+    assert r["bone_near_found"] > 0.99
+    assert (m["bone"] & tb).sum() >= (p["bone"] & tb).sum() - 5
+    assert ndi.label(m["discs"])[1] == ndi.label(p["discs"])[1]
+    assert ndi.label(m["calcium"])[1] == ndi.label(p["calcium"])[1]
+    assert abs(int(m["cartilage"].sum()) - int(p["cartilage"].sum())) < 0.01 * p["cartilage"].sum()
+    # parts never overlap
+    assert not (m["metal"] & (m["bone"] | m["cartilage"] | m["discs"] | m["calcium"])).any()
+    # always says what metal does to the scan, and that plastic implants can't be found
+    assert any("Metal was found" in w and "PEEK" in w for w in m["warnings"])
+    # a chest without metal: nothing found, nothing said
+    assert not p["metal"].any() and p["warnings"] == []
+    # a scan that cuts off its brightest values below metal: says metal can't be told from bone
+    clipped = segment.segment(np.minimum(vol, 2047.0), SP)
+    assert not clipped["metal"].any() and any("can't be told apart from bone" in w for w in clipped["warnings"])
+    # the print files: metal as its own closed part, 4th in the 3MF (filament 4, grey)
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "scan")
+        make_phantom.write_dicom(vol, src)
+        out = os.path.join(tmp, "out")
+        rep = pipeline.convert(src, out, region="whole", log=lambda *a: None)
+        assert rep["parts"]["metal"]["watertight"] and rep["metal"]["pieces"] == 2
+        assert rep["print_3mf"]["parts"][-1] == "metal" and {"bone", "cartilage", "calcium"} <= set(rep["print_3mf"]["parts"])
+        assert "PEEK" in rep["metal_note"]
+        assert viewer.SLOTS["metal"] == 4
+        assert abs(rep["parts"]["metal"]["volume_ml"] - implant.sum() * np.prod(SP) / 1000) < 0.6
+
+
+def test_metal_bright_dye_is_not_metal(verbose=False):
+    """Contrast dye where it is densest (in the vein it is injected into) can be as bright
+    as metal. Inside blood left out for dye, it is left out with it, never shown as metal."""
+    import make_phantom_real as R
+    sp = (R.SZ, R.SY, R.SX)
+    vol, truth = R.build(seed=2, noise_sd=18, return_truth=True, contrast=True)
+    blood = truth == 10
+    # a ball of undiluted dye in the middle of the biggest stretch of blood
+    depth = ndi.distance_transform_edt(blood, sampling=sp)
+    c = np.unravel_index(np.argmax(depth), blood.shape)
+    zz, yy, xx = np.ogrid[:blood.shape[0], :blood.shape[1], :blood.shape[2]]
+    ball = (((zz - c[0]) * sp[0]) ** 2 + ((yy - c[1]) * sp[1]) ** 2 + ((xx - c[2]) * sp[2]) ** 2 <= 5.0 ** 2) & blood
+    vol = vol.copy()
+    vol[ball] = 3071
+    m = segment.segment(vol, sp)
+    if verbose:
+        print(f"dense dye: metal {m['metal'].sum()} voxels, {m['metal_info']}, contrast {m['left_out']['contrast_ml']} ml")
+    assert not (m["metal"] & ball).any() and not (m["bone"] & ball).any()
+    assert m["metal_info"]["with_dye_ml"] > 0
+    assert m["left_out"]["contrast_ml"] > 0
+
+
 def test_cartilage_joins_one_bone_only():
     """A loose cartilage piece between two ribs joins the nearer one only: joining
     it to both would tie two ribs together."""
@@ -453,8 +538,76 @@ def test_cartilage_joins_one_bone_only():
     assert out[:, :, 13:18].any() and not out[:, :, 53:59].any()      # joined to A only
 
 
+def test_vertebrae_and_thin_discs(verbose=False):
+    """Joints between vertebrae are found even where the disc is too thin to show as a
+    gap (make_phantom_spine.py: thin, squashed and tilted discs), and nothing is made
+    up: no disc in a vertebra whose spongy middle is as dark as a disc, no joint where
+    two vertebrae are fused, and every true joint is either found or inside a stretch
+    the report says to check. The spine is then split into its vertebrae (one click
+    deletes one vertebra) and printed as its own part, without changing the print."""
+    import make_phantom_spine as P
+    from ribprint import pieces
+    sp = (P.SZ, P.SY, P.SX)
+    vol, truth = P.build(seed=0, return_truth=True)
+    m = segment.segment(vol, sp)
+    joints, notes = m["spine_joints"], m["spine_notes"]
+    true = P.joint_heights()
+    found = [j["z_mm"] for j in joints]
+    seen = {}
+    for z, d, _tilt in true:
+        near = [f for f in found if abs(f - z) <= 2.0]
+        checked = any(n["what"] == "no_disc_seen" and n["from_mm"] < z < n["to_mm"] for n in notes)
+        seen[z] = "found" if near else ("flagged" if checked else "missed")
+        if d == 0:
+            assert not near, f"a joint was made up where two vertebrae are fused ({z} mm): {found}"
+        assert seen[z] != "missed", (z, found, notes)
+    # every joint found is a real one
+    assert all(any(abs(f - z) <= 2.0 for z, d, _ in true if d > 0) for f in found), (found, true)
+    # discs of 2.4 mm and more, flat or tilted, are all found
+    assert all(seen[z] == "found" for z, d, _ in true if d >= 2.4), seen
+    thin = [j for j in joints if j["seen"] == "line"]
+    assert len(thin) >= 3, joints
+    dark = truth == 3
+    assert (m["discs"] & dark).sum() < 0.02 * dark.sum() and (m["bone"] & dark).sum() > 0.95 * dark.sum()
+    vb = truth >= 10
+    assert (m["bone"] & vb).sum() > 0.97 * vb.sum()
+    # the vertebrae, one piece each: a piece holds more than one vertebra only where the
+    # joint between them was not found (fused, or a disc too thin to see)
+    lab = np.zeros(vol.shape, np.uint8)
+    lab[m["bone"]], lab[m["cartilage"]], lab[m["discs"]], lab[m["calcium"]] = 1, 2, 3, 4
+    pc = pieces.split_all(lab, sp, joints=joints)
+    full = np.zeros(vol.shape, np.int32)
+    (z0, z1), (y0, y1), (x0, x1) = pc.box
+    full[z0:z1, y0:y1, x0:x1] = pc.ids
+    verts = [i for i, n in enumerate(pc.names) if n == "vertebra"]
+    assert len(verts) >= len(found), pc.names
+    for i in verts:
+        t = truth[full == i]
+        t = t[t >= 10]
+        if len(t) < 2000:
+            continue
+        counts = np.bincount(t - 10)
+        held = np.flatnonzero(counts > 0.1 * len(t))          # vertebra numbers, from 1
+        assert list(held) == list(range(held[0], held[-1] + 1)), held
+        for n in held[:-1]:                 # the joint above vertebra n is joint n - 1
+            assert seen[true[n - 1][0]] != "found", (i, held, seen)
+    # the spine is its own part, and the ribs part plus the spine part print as the bone did
+    parts = meshlib.tissue_meshes({"bone": m["bone"], "cartilage": m["cartilage"] | m["discs"],
+                                   "calcium": m["calcium"]}, sp, smooth=0)
+    assert "spine" in parts and parts["spine"] is not None
+    one = meshlib.joined_meshes({"bone": m["bone"]}, sp, 0)["bone"]
+    both = sum(abs(parts[k].volume) for k in ("bone", "spine") if parts.get(k) is not None)
+    assert abs(both - abs(one.volume)) < 0.01 * abs(one.volume), (both, one.volume)
+    if verbose:
+        print(f"vertebrae: {len(joints)} joints ({len(thin)} thin), {len(verts)} vertebrae, "
+              + ", ".join(f"{z:.0f} mm {v}" for z, v in seen.items()))
+
+
 if __name__ == "__main__":
     test_cartilage_joins_one_bone_only()
+    test_vertebrae_and_thin_discs(verbose=True)
+    test_metal_found_as_its_own_part(verbose=True)
+    test_metal_bright_dye_is_not_metal(verbose=True)
     test_slipping_rib_gaps(verbose=True)
     test_contrast_blood_left_out(verbose=True)
     test_joins_meet_flush(verbose=True)

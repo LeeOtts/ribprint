@@ -32,6 +32,8 @@ def main():
     p.add_argument("--calcium-hu", type=float, default=200,
                    help="calcium sensitivity: lower finds fainter calcium (default 200 HU)")
     p.add_argument("--no-calcium", action="store_true", help="don't look for calcium buildup")
+    p.add_argument("--no-metal", action="store_true",
+                   help="don't look for metal implants (screws, plates, wires); metal then shows as bone")
     p.add_argument("--keep-shoulders", action="store_true",
                    help="keep the shoulder blades, collar bones and arm bones (left out by default)")
     p.add_argument("--title", default="3D model from CT scan", help="title shown in viewer.html")
@@ -64,7 +66,7 @@ def main():
     if not a.out:
         p.error("OUTPUT_FOLDER is required")
     s = segment.Settings(bone_hu=a.bone_hu, cart_lo_hu=a.cart_lo, cart_hi_hu=a.cart_hi,
-                         find_discs=not a.no_discs, find_calcium=not a.no_calcium,
+                         find_discs=not a.no_discs, find_calcium=not a.no_calcium, find_metal=not a.no_metal,
                          calc_hu=a.calcium_hu, calc_peak_hu=a.calcium_hu + 100,
                          keep_shoulders=a.keep_shoulders, join_cart_gaps=not a.leave_cartilage_gaps)
     def log(msg):

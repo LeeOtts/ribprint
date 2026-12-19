@@ -230,14 +230,46 @@ def joined_meshes(masks: dict, spacing, smooth_iters: int = 15, min_piece_ml: di
     return out
 
 
+def spine_part(bone, spacing, progress=None):
+    """The spine (vertebrae with their arches and processes), told apart from the
+    ribs where they meet (see pieces.split_bone). None if no spine is found."""
+    from . import pieces
+    if progress:
+        progress("Telling the spine from the ribs")
+    ids, _n, spine_id = pieces.split_bone(bone, spacing)
+    if not spine_id:
+        return None
+    spine = ids == spine_id
+    # nothing to tell apart when (nearly) all the bone is one column: keep it as bone
+    if not spine.any() or spine.sum() > 0.95 * bone.sum():
+        return None
+    return spine
+
+
 def tissue_meshes(masks, spacing, smooth=15, progress=None):
-    """Keep the same tissue boundaries for preview and both export paths."""
-    parts = joined_meshes({"bone": masks["bone"], "cartilage": masks["cartilage"]},
-                          spacing, smooth, min_piece_ml={"bone": 0.1 if smooth else 0,
+    """Keep the same tissue boundaries for preview and both export paths. The spine
+    is its own part ("spine"), apart from the ribs and the rest of the bone ("bone"),
+    so it can be shown, hidden or printed on its own. The two share the faces where
+    they meet, so together they print exactly as the bone did as one part."""
+    bone = masks["bone"]
+    spine = spine_part(bone, spacing, progress)
+    if spine is not None:
+        bone = bone & ~spine
+    parts = joined_meshes({"bone": bone, "spine": spine, "cartilage": masks["cartilage"]},
+                          spacing, smooth, min_piece_ml={"bone": 0.1 if smooth else 0, "spine": 0.1 if smooth else 0,
                                                         "cartilage": 0.03 if smooth else 0})
+    del bone, spine
+    if parts.get("spine") is None:
+        parts.pop("spine", None)
     if progress:
         progress("Making the calcium surface")
     parts["calcium"] = mask_to_mesh(masks["calcium"], spacing, min(smooth, 5), min_piece_ml=0.0)
+    if masks.get("metal") is not None and masks["metal"].any():
+        # metal stands alone like calcium (a screw in bone is printed as its own part); only
+        # light smoothing, so screws and wires keep their shape
+        if progress:
+            progress("Making the metal surface")
+        parts["metal"] = mask_to_mesh(masks["metal"], spacing, min(smooth, 5), min_piece_ml=0.0)
     return parts
 
 
@@ -264,6 +296,8 @@ def print_meshes(masks, spacing, scale=1.0, smooth=15, progress=None):
         # Concatenating closed meshes doubles every internal wall. Extract the
         # outside of the labelled voxels instead, without filling real gaps.
         union = masks["bone"] | masks["cartilage"] | masks["calcium"]
+        if masks.get("metal") is not None:
+            union |= masks["metal"]
         surface = joined_meshes({"all_parts": union}, spacing, smooth,
                                 min_piece_ml={"all_parts": 0.03 if smooth else 0})
         del union
