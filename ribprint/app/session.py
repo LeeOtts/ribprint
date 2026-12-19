@@ -49,7 +49,7 @@ WINDOWS = {"soft": (50.0, 450.0), "bone": (400.0, 1800.0)}   # (level, width) in
 UNDO_LIMIT = 40
 HISTORY_LIMIT = 2000
 # asking "delete all of it?" first for pieces bigger than this (ml)
-BIG_PIECE_ML = {"spine": 0.0, "bone": 60.0, "cartilage": 40.0, "disc": 40.0, "calcium": 40.0}
+BIG_PIECE_ML = {"spine": 0.0, "vertebra": 60.0, "bone": 60.0, "cartilage": 40.0, "disc": 40.0, "calcium": 40.0}
 # How long a step usually takes, in seconds per million voxels (fast computer, slow
 # computer). Timed on real scans: the bone search runs at about 2.5 s per million
 # voxels on a 4-core computer (a 512 x 512 scan of 455 slices took about 4.5 minutes)
@@ -347,7 +347,7 @@ class Session:
             self._pieces_changed()
             self._kept_previews = {}     # previews of the last search's models are gone for good
             self.extra = {
-                "discs": int(ndi.label(m["discs"])[1]),
+                "discs": int(ndi.label(m["discs"], np.ones((3, 3, 3), bool))[1]),
                 "calcium_spots": int(ndi.label(m["calcium"])[1]),
                 "gaps_repaired": {k: len(v) for k, v in m["repairs"].items()},
                 # where cartilage was joined across a gap, or a gap was left open: marked in 3D
@@ -355,6 +355,9 @@ class Session:
                 "cartilage_gaps_open": m.get("cartilage_gaps_open", []),
                 # where bone was joined across a gap: marked in 3D too
                 "bone_joins": m["repairs"]["bone"],
+                # where one vertebra meets the next, and places on the spine worth a look
+                "spine_joints": m.get("spine_joints", []),
+                "spine_notes": [n["text"] for n in m.get("spine_notes", [])],
                 # how much each automatic fix added (ml), whichever model is chosen
                 "fixes_ml": seg.fixes_ml(fixes, scan.spacing),
                 "loose_cartilage": m["loose_cartilage"][:20],
@@ -374,7 +377,7 @@ class Session:
         with self.lock:
             self.note("found bone and cartilage", bone_ml=_ml(self.auto == 1, scan.spacing),
                       cartilage_ml=_ml(self.auto == 2, scan.spacing))
-            lists = ("cartilage_joins", "cartilage_gaps_open", "bone_joins")
+            lists = ("cartilage_joins", "cartilage_gaps_open", "bone_joins", "spine_joints", "spine_notes")
             ex = {k: v for k, v in self.extra.items() if k not in lists}
             for k in lists:
                 ex[k] = len(self.extra.get(k) or [])
@@ -714,7 +717,8 @@ class Session:
                 if lab is None:
                     raise ValueError("Find tissues first")
                 hand = (self.edits != NO_EDIT) & (self.edits != self.auto)
-                self.pieces = pieceslib.split_all(lab, self.scan.spacing, progress, self.chest, hand)
+                self.pieces = pieceslib.split_all(lab, self.scan.spacing, progress, self.chest, hand,
+                                                  joints=self.extra.get("spine_joints"))
             return self.pieces
 
     def delete_blob(self, axis, i, col, row, force=False):
@@ -799,7 +803,7 @@ class Session:
                 {"version": self.model_version, "pieces": hides + [pid]}
             del self.undo_stack[:-UNDO_LIMIT]
             flat[idx] = 0
-            self.note(f"deleted a piece of {name}" if name != "spine" else "deleted the spine",
+            self.note({"spine": "deleted the spine", "vertebra": "deleted a vertebra"}.get(name, f"deleted a piece of {name}"),
                       by=via, voxels=int(idx.size), change=self._change(idx, before))
         return {"deleted": int(idx.size), "ml": round(ml, 2), "label": name, "piece": pid,
                 "gen": self.pieces_gen}
@@ -879,7 +883,8 @@ class Session:
             gen = self.pieces_gen
             self.progress(0.9, "Simplifying the model for the screen")
             face_ids = self._face_pieces(raw, placed, pc)
-            parts, _ = viewer.parts_payload(placed, {"bone": 150_000, "cartilage": 60_000, "calcium": None},
+            parts, _ = viewer.parts_payload(placed, {"bone": 110_000, "spine": 60_000, "cartilage": 60_000,
+                                                     "calcium": None},
                                             face_ids=face_ids)
             self._preview_hides = None       # this preview is built without the deleted bones
             self.preview_info = {"gen": gen, "names": pc.names if pc else [],
@@ -955,7 +960,7 @@ class Session:
         f = 2 if cut.size > 25_000_000 else 1          # the quick preview halves big scans (see _masks)
         sp = np.array(self.scan.spacing, float) * f
         shift = placed[some].vertices[0] - raw[some].vertices[0]
-        allowed = {"bone": (1,), "cartilage": (2, 3), "calcium": (4,)}
+        allowed = {"bone": (1,), "spine": (1,), "cartilage": (2, 3), "calcium": (4,)}
 
         def ids(name, mesh):
             c = np.asarray(mesh.triangles_center) - shift            # mm, x/y/z
@@ -1108,10 +1113,13 @@ class Session:
                 self.progress(0.85, "Saving the 3MF file (separate coloured parts)")
                 report["print_3mf"] = {"file": THREEMF_NAME,
                                        "parts": threemf.save_3mf(placed, os.path.join(out_dir, THREEMF_NAME), title)}
-                self.log(f"Saved {THREEMF_NAME} (bone, cartilage and calcium as separate parts for your slicer)")
+                self.log(f"Saved {THREEMF_NAME} (ribs, spine, cartilage and calcium as separate parts for your slicer)")
             note = (f"{self.extra.get('discs', 0)} spinal discs and {self.extra.get('calcium_spots', 0)} possible "
-                    "calcium spot(s) found. Suggested print colours: bone ivory, cartilage and discs translucent "
-                    "yellow, calcium red. The colours are print materials: they can't show an injury or healing.")
+                    "calcium spot(s) found. Suggested print colours: bone and spine ivory, cartilage and discs "
+                    "translucent yellow, calcium red. The colours are print materials: they can't show an injury or "
+                    "healing.")
+            if self.extra.get("spine_notes"):
+                note += " On the spine, worth a look: " + " ".join(self.extra["spine_notes"])
             if report["hand_edited_voxels"]:
                 note += " This model includes hand edits (listed in report.json)."
             if self.model == "found":

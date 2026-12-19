@@ -9,6 +9,9 @@ bone around it is shared out between the spine and each rib along the narrowest
 place where they meet (a watershed on the distance to the bone surface). The rest
 of the bone falls apart into ribs, the breastbone and any other loose bones.
 
+When the joints between the vertebrae are known (spine.find_joints), the spine
+is split again into its vertebrae, each with its own arch and processes.
+
 Cartilage, discs and calcium are split into their connected pieces.
 """
 from __future__ import annotations
@@ -201,6 +204,64 @@ def split_bone(bone: np.ndarray, spacing, progress=None, chest=None) -> tuple[np
     return ids, n, spine_id
 
 
+VERTEBRA_SEED_MM = 30.0    # bone this close to the spine's centre line is numbered by the joints above
+                           # and below it (the vertebral body); the rest of the spine follows on
+
+
+def split_vertebrae(spine: np.ndarray, joints: list, spacing, origin=(0, 0, 0)) -> tuple[np.ndarray, int]:
+    """The spine split into vertebrae, 1..k (0 outside), using the joints found
+    between vertebral bodies (segment's "spine_joints": each has a tilted plane,
+    z = a + b*y + c*x in mm from the scan's first voxel). The middle of each
+    vertebral body is numbered by the joints above and below it; the rest of each
+    vertebra (the arch, the side and back processes) goes with the body it is
+    joined to along the narrowest places, as with the ribs. origin: (z, y, x) voxel
+    of spine[0, 0, 0] in the whole scan."""
+    out = np.zeros(spine.shape, np.int32)
+    planes = [j.get("plane") for j in joints or [] if j.get("plane")]
+    if not spine.any() or not planes:
+        if spine.any():
+            out[spine] = 1
+        return out, int(spine.any())
+    line = spine_line(spine, spacing)
+    if line is None:
+        out[spine] = 1
+        return out, 1
+    sz, sy, sx = spacing
+    planes = sorted(planes, key=lambda p: p[0])
+    nz, ny, nx = spine.shape
+    seeds = np.zeros(spine.shape, np.int32)
+    ys = (np.arange(ny) + origin[1]) * sy
+    xs = (np.arange(nx) + origin[2]) * sx
+    for z in range(nz):
+        near = spine[z] & ((((np.arange(ny) - line[z, 0]) * sy)[:, None] ** 2
+                            + ((np.arange(nx) - line[z, 1]) * sx)[None, :] ** 2) <= VERTEBRA_SEED_MM ** 2)
+        if not near.any():
+            continue
+        zmm = (z + origin[0]) * sz
+        level = np.ones((ny, nx), np.int32)
+        for a, b, c in planes:
+            level += (zmm > a + b * ys[:, None] + c * xs[None, :])
+        seeds[z][near] = level[near]
+    box = _boxed(spine)
+    (z0, z1), (y0, y1), (x0, x1) = box
+    sub = spine[z0:z1, y0:y1, x0:x1]
+    from skimage.segmentation import watershed
+    dist = ndi.distance_transform_edt(sub, sampling=spacing).astype(np.float32)
+    ws = watershed(-dist, seeds[z0:z1, y0:y1, x0:x1], mask=sub)
+    out[z0:z1, y0:y1, x0:x1] = ws
+    # bone of the spine no seed reached (cut off by a disc, say) stays one piece of its own each
+    rest = spine & (out == 0)
+    k = len(planes) + 1
+    if rest.any():
+        rl, rn = ndi.label(rest, np.ones((3, 3, 3), bool))
+        out[rest] = rl[rest] + k
+        k += int(rn)
+    used = np.unique(out[out > 0])
+    remap = np.zeros(k + 1, np.int32)
+    remap[used] = np.arange(1, len(used) + 1)
+    return remap[out], int(len(used))
+
+
 def _merge_crumbs(ids: np.ndarray, n: int, vox_ml: float):
     """A small piece that touches just one bigger piece (a bit of rib edge cut off
     where it passes the spine or breastbone) is made part of it."""
@@ -223,9 +284,11 @@ def _merge_crumbs(ids: np.ndarray, n: int, vox_ml: float):
             ml[i] = 0
 
 
-def split_all(lab: np.ndarray, spacing, progress=None, chest=None, hand=None) -> Pieces | None:
+def split_all(lab: np.ndarray, spacing, progress=None, chest=None, hand=None, joints=None) -> Pieces | None:
     """Pieces for a label volume (1 bone, 2 cartilage, 3 disc, 4 calcium).
     chest: (first, last+1) slice of the rib cage, if known.
+    joints: where one vertebra meets the next (segment's "spine_joints"), if known:
+    the spine is then split into its vertebrae, so a click takes one vertebra.
     hand: where tissue was painted in by hand (True), if any. Painted tissue is
     kept in pieces of its own, apart from what the scan found, even where they
     touch: a stroke that bridges a gap must not join two found pieces into one,
@@ -249,6 +312,17 @@ def split_all(lab: np.ndarray, spacing, progress=None, chest=None, hand=None) ->
     names = ["nothing"] + ["bone"] * n
     if spine_id:
         names[spine_id] = "spine"
+        if joints:
+            if progress:
+                progress("Telling the vertebrae apart")
+            sp_mask = ids == spine_id
+            vb, k = split_vertebrae(sp_mask, joints, spacing, (z0, y0, x0))
+            if k > 1:
+                ids[sp_mask] = vb[sp_mask] + n
+                label += [1] * k
+                names += ["vertebra"] * k
+                n += k
+            del sp_mask, vb
     soft = ((2, "cartilage"), (3, "disc"), (4, "calcium"))
     groups = [(found, soft)]
     if hand is not None:            # painted bone is cut into its connected pieces too

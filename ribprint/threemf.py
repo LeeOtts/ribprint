@@ -61,7 +61,7 @@ RELS = """<?xml version="1.0" encoding="UTF-8"?>
 def style(name: str) -> tuple:
     """(part name shown in the slicer, colour, filament number, suggested filament)."""
     label, colour, _, note = PART_STYLE.get(name, (name.title(), "#BBBBBB", 1.0, ""))
-    return label, colour, SLOTS.get(name, len(SLOTS) + 1), note
+    return label, colour, SLOTS.get(name, max(SLOTS.values()) + 1), note
 
 
 def usable(meshes: dict) -> dict:

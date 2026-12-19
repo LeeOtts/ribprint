@@ -79,11 +79,14 @@ def sample_parts():
     cart.apply_translation((0, 0, 30))                # sits above the bone, off the bed
     calc = trimesh.creation.icosphere(1, radius=2)
     calc.apply_translation((0, 0, 30))                # inside the cartilage
-    return meshlib.place_for_printing({"bone": bone, "cartilage": cart, "calcium": calc})
+    spine = trimesh.creation.box((20, 20, 40))
+    spine.apply_translation((0, 30, 5))               # behind the bone: its own part, same filament
+    return meshlib.place_for_printing({"bone": bone, "spine": spine, "cartilage": cart, "calcium": calc})
 
 
 def check_file(got, placed, tol):
-    want = {"Bone": ("bone", "#EDE6D0FF", 1), "Cartilage and discs": ("cartilage", "#F2C94CFF", 2),
+    want = {"Bone": ("bone", "#EDE6D0FF", 1), "Spine": ("spine", "#EDE6D0FF", 1),
+            "Cartilage and discs": ("cartilage", "#F2C94CFF", 2),
             "Calcium buildup": ("calcium", "#D62828FF", 3)}
     assert set(got["parts"]) == set(want), got["parts"].keys()
     assert 'Extension="config"' in got["types"] and "/3D/3dmodel.model" in got["rels"]
@@ -125,12 +128,13 @@ def test_parts_named_coloured_and_in_place():
     placed = sample_parts()
     with tempfile.TemporaryDirectory() as tmp:
         f = os.path.join(tmp, "print_model.3mf")
-        assert threemf.save_3mf(placed, f, 'Jo\'s "chest" & ribs') == ["bone", "cartilage", "calcium"]
+        assert threemf.save_3mf(placed, f, 'Jo\'s "chest" & ribs') == ["bone", "spine", "cartilage", "calcium"]
         got = read_3mf(f)
         check_file(got, placed, 1e-3)
         assert got["whole"][1] == 'Jo\'s "chest" & ribs'          # odd characters survive
         # same triangle and corner counts as the meshes: nothing dropped, nothing split
-        for label, key in (("Bone", "bone"), ("Cartilage and discs", "cartilage"), ("Calcium buildup", "calcium")):
+        for label, key in (("Bone", "bone"), ("Spine", "spine"), ("Cartilage and discs", "cartilage"),
+                           ("Calcium buildup", "calcium")):
             assert len(got["parts"][label]["f"]) == len(placed[key].faces)
             assert len(got["parts"][label]["v"]) == len(placed[key].vertices)
 
@@ -138,7 +142,7 @@ def test_parts_named_coloured_and_in_place():
 def test_missing_parts_left_out():
     placed = sample_parts()
     placed["calcium"] = trimesh.Trimesh()                # no calcium found
-    del placed["bone"]                                   # (and say all bone was deleted)
+    del placed["bone"], placed["spine"]                  # (and say all bone was deleted)
     with tempfile.TemporaryDirectory() as tmp:
         f = os.path.join(tmp, "m.3mf")
         assert threemf.save_3mf(placed, f) == ["cartilage"]

@@ -226,6 +226,9 @@ def run(report_path: str | None = None) -> int:
                 lab[z:z + 3, 36:40, 30:58] = 1
             pc = pieces.split_all(lab, (2.5, 2.0, 2.0))
             assert "spine" in pc.names and pc.names.count("bone") == 6, pc.names
+            # and the spine into vertebrae, at a joint found between them (z = 50 mm)
+            pc = pieces.split_all(lab, (2.5, 2.0, 2.0), joints=[{"plane": [50.0, 0.0, 0.0]}])
+            assert pc.names.count("vertebra") == 2 and pc.names.count("bone") == 6, pc.names
             return f"{len(pc.names) - 1} pieces"
         check("split the model into separate bones", bone_split)
 

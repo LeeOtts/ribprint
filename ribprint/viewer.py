@@ -18,6 +18,7 @@ import numpy as np
 PART_STYLE = {
     # name: (label, colour, opacity, print note)
     "bone": ("Bone", "#EDE6D0", 1.0, "ivory"),
+    "spine": ("Spine", "#EDE6D0", 1.0, "ivory"),
     "cartilage": ("Cartilage and discs", "#F2C94C", 0.55, "translucent yellow"),
     "calcium": ("Calcium buildup", "#D62828", 1.0, "red"),
     # marks shown in the app's 3D preview only, never printed
@@ -28,8 +29,8 @@ PART_STYLE = {
 }
 # filament / extruder number for each part in the .3mf files (always the same, so
 # filament 3 is always the red one)
-SLOTS = {"bone": 1, "cartilage": 2, "calcium": 3}
-MAX_FACES = {"bone": 300_000, "cartilage": 120_000, "calcium": None}
+SLOTS = {"bone": 1, "spine": 1, "cartilage": 2, "calcium": 3}
+MAX_FACES = {"bone": 220_000, "spine": 120_000, "cartilage": 120_000, "calcium": None}
 SINGLE_MAX_FACES = 400_000    # the one-colour surface the viewer can download (all_parts.stl)
 
 
@@ -96,7 +97,7 @@ def parts_payload(meshes: dict, max_faces: dict | None = None, face_ids=None) ->
         m = split_creases(m)          # keeps the triangles in the same order
         label, color, opacity, print_note = PART_STYLE.get(name, (name.title(), "#BBBBBB", 1.0, ""))
         parts.append({"name": name, "label": label, "color": color, "opacity": opacity,
-                      "printNote": print_note, "slot": SLOTS.get(name, len(SLOTS) + 1), "data": _pack(m)})
+                      "printNote": print_note, "slot": SLOTS.get(name, max(SLOTS.values()) + 1), "data": _pack(m)})
         if ids is not None:
             raw = np.asarray(ids, dtype=np.uint32).tobytes()
             parts[-1]["ids"] = base64.b64encode(gzip.compress(raw, 6)).decode("ascii")

@@ -169,7 +169,8 @@ def test_app_flow():
         # clicking one rib deletes that rib only, not the spine and every rib joined to it
         bone = s.labels() == 1
         pc = s.ensure_pieces()
-        assert "spine" in pc.names and pc.names.count("bone") >= 20, pc.names
+        # (the spine comes split into its vertebrae, at the joints found between them)
+        assert pc.names.count("vertebra") >= 10 and pc.names.count("bone") >= 20, pc.names
         rib = max((i for i, n in enumerate(pc.names) if n == "bone"), key=lambda i: pc.ml[i] if pc.ml[i] < 30 else 0)
         rz, ry, rx = np.unravel_index(int(pc.voxels(rib, bone.shape)[0]), bone.shape)
         r = s.delete_blob("z", rz, rx, ry)
@@ -177,17 +178,21 @@ def test_app_flow():
         gone = bone & (s.labels() == 0)
         assert gone.sum() == r["deleted"] and r["deleted"] < 0.05 * bone.sum()
         assert s.undo() and s.last_undone_piece == rib and (s.labels() == 1).sum() == bone.sum()
-        # the spine is big: the app asks first
-        spine = pc.names.index("spine")
-        assert s.delete_piece(spine, s.pieces_gen)["needs_confirm"]
-        assert s.delete_piece(spine, s.pieces_gen - 1)["stale"]      # numbers from an older split
+        # clicking a vertebra deletes that vertebra only
+        spine_ml = sum(pc.ml[i] for i, n in enumerate(pc.names) if n == "vertebra")
+        verts = [i for i, n in enumerate(pc.names) if n == "vertebra"]
+        vert = verts[len(verts) // 2]
+        r = s.delete_piece(vert, s.pieces_gen, force=True)
+        assert r["deleted"] > 0 and r["label"] == "vertebra" and r["ml"] < 0.15 * spine_ml, (r, spine_ml)
+        assert s.undo() and (s.labels() == 1).sum() == bone.sum()
+        assert s.delete_piece(vert, s.pieces_gen - 1)["stale"]      # numbers from an older split
         # keep a height band (finding tissues again keeps a band set by hand), preview, export
         s.set_range(20, 120)
         assert s.range_by_hand
         got = {}
         s.preview(lambda parts: got.update(parts={p["name"]: p for p in parts})); wait(s)
         marks = {"joins", "bone_joins"}           # balls where cartilage or bone was joined across a gap
-        assert set(got["parts"]) - marks == {"bone", "cartilage", "calcium"}, set(got["parts"])
+        assert set(got["parts"]) - marks == {"bone", "spine", "cartilage", "calcium"}, set(got["parts"])
 
         def any_in_range(joins):
             return any(20 <= (g["from_voxel"][0] + g["to_voxel"][0]) / 2 < 120 for g in joins)
@@ -203,8 +208,10 @@ def test_app_flow():
             ids = np.frombuffer(gzip.decompress(base64.b64decode(part["ids"])), np.uint32)
             assert (ids > 0).mean() > 0.99, name
             kinds = {names[i] for i in set(ids.tolist()) if i}
-            assert kinds <= ({"bone", "spine"} if name == "bone" else {"cartilage", "disc"} if name == "cartilage"
-                             else {"calcium"}), (name, kinds)
+            assert kinds <= ({"bone", "spine", "vertebra"} if name in ("bone", "spine")
+                             else {"cartilage", "disc"} if name == "cartilage" else {"calcium"}), (name, kinds)
+            if name == "spine":         # the spine part is the vertebrae, as the click split has them
+                assert (np.isin(ids, [i for i, n in enumerate(names) if n == "vertebra"])).mean() > 0.9
         some_rib = next(i for i, n in enumerate(names) if n == "bone")
         r = s.delete_piece(some_rib, s.preview_info["gen"])
         assert r["deleted"] > 0 and r["gen"] == s.preview_info["gen"]
@@ -215,7 +222,8 @@ def test_app_flow():
         # each export goes into a new folder of its own, named from the title and time
         out = s.job["result"]["folder"]
         assert os.path.dirname(out) == where and os.path.basename(out).startswith("Test 20"), out
-        for f in ("bone.stl", "cartilage.stl", "calcium.stl", "all_parts.stl", "viewer.html", "report.json"):
+        for f in ("bone.stl", "spine.stl", "cartilage.stl", "calcium.stl", "all_parts.stl", "viewer.html",
+                  "report.json"):
             assert os.path.getsize(os.path.join(out, f)) > 0, f
         for f in os.listdir(out):
             data = open(os.path.join(out, f), "rb").read()
@@ -230,7 +238,7 @@ def test_app_flow():
         for bad in ("DOE", "JANE", "FAKE12345", "Fake Hospital", tmp, "scan"):
             assert bad not in log.replace("opened a scan", "").replace("Scan:", ""), bad
         assert json.load(open(os.path.join(out, "report.json")))["edit_history"][0]["action"] == "opened a scan"
-        # the 3MF holds the three parts, named, and no patient details (its insides are zipped)
+        # the 3MF holds the four parts, named, and no patient details (its insides are zipped)
         import trimesh
         import zipfile
         from test_threemf import read_3mf
@@ -239,7 +247,7 @@ def test_app_flow():
             inside = b"".join(z.read(n) for n in z.namelist())
         assert b"DOE^JANE" not in inside and b"FAKE12345" not in inside and b"Fake Hospital" not in inside
         got = read_3mf(f3)
-        assert set(got["parts"]) == {"Bone", "Cartilage and discs", "Calcium buildup"}
+        assert set(got["parts"]) == {"Bone", "Spine", "Cartilage and discs", "Calcium buildup"}
         bone = got["parts"]["Bone"]
         before = trimesh.Trimesh(bone["v"], bone["f"]).volume
         # a rib deleted by clicking is left out of the 3MF as well
@@ -862,8 +870,10 @@ def test_one_search_two_models():
         assert ra["fixes_ml"] == rb["fixes_ml"] == ml
         assert "not from an injury" in open(os.path.join(b, "viewer.html"), encoding="utf-8").read()
         assert "not from an injury" not in open(os.path.join(a, "viewer.html"), encoding="utf-8").read()
-        va = trimesh.load(os.path.join(a, "bone.stl")).volume
-        vb = trimesh.load(os.path.join(b, "bone.stl")).volume
+        def bone_ml(d):     # the ribs and other bone, plus the spine (its own part)
+            return sum(trimesh.load(os.path.join(d, f)).volume for f in ("bone.stl", "spine.stl")
+                       if os.path.exists(os.path.join(d, f)))
+        va, vb = bone_ml(a), bone_ml(b)
         assert vb < va, (va, vb)
 
 

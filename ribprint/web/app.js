@@ -323,9 +323,13 @@ async function afterJob(s) {
       (open ? ` ${open} short cartilage gap(s) were left open (pink balls in 3D).` : "") +
       (boneJoins ? ` ${boneJoins} bone gap(s) were joined (green balls in 3D).` : "") +
       (joins || open || boneJoins ? " Check those spots on the slices: a gap can be real, or faint tissue the scan didn't show." : "");
+    const nj = (x.spine_joints || []).length, thinDiscs = (x.spine_joints || []).filter(j => j.seen === "line").length;
+    const spineNote = (nj ? ` Found ${nj} joint(s) between vertebrae` +
+      (thinDiscs ? `, ${thinDiscs} of them with a disc too thin to show as a gap (drawn from its dark line on the scan)` : "") + "." : "") +
+      ((x.spine_notes || []).length ? " On the spine, worth a look: " + x.spine_notes.join(" ") : "");
     setModelPick();
     st.summary = `Found ${x.discs ?? 0} spinal discs and ${x.calcium_spots ?? 0} possible calcium spot(s), and repaired ${gaps} gaps.` + marks +
-      (gone.length ? ` Left out ${gone.join(" and ")}.` : "") + (x.chest_only ? " Kept the chest height." : "");
+      spineNote + (gone.length ? ` Left out ${gone.join(" and ")}.` : "") + (x.chest_only ? " Kept the chest height." : "");
     setLog(st.summary + " Check the slices and touch up anything that's off.");
     showNotice(x.warnings || []);
   } else if (s.task === "building the 3D preview") {
@@ -349,7 +353,7 @@ async function afterJob(s) {
     setLog((s.result && s.result.model === "found" ? "Saved the model as found, before the automatic fixes. " : "") +
            (s.result && s.result.turned_down && s.result.turned_down.length
              ? "Saved with some automatic fixes turned down (" + s.result.turned_down.join(", ") + "). " : "") +
-           "Saved print_model.3mf (bone, cartilage and calcium as separate coloured parts for your slicer), " +
+           "Saved print_model.3mf (ribs, spine, cartilage and calcium as separate coloured parts for your slicer), " +
            "the STL files and viewer.html in a new folder of their own: " + (s.result ? s.result.folder : "inside the chosen folder") + ".");
   }
   enable();
@@ -603,17 +607,19 @@ if (typeof ResizeObserver !== "undefined") new ResizeObserver(redrawAll).observe
 
 // ---------- deleting separate bones (click a slice or the 3D model with "Delete piece") ----------
 function pieceName(name, ml) {
-  const what = { spine: "the spine", bone: "this bone", cartilage: "this piece of cartilage", disc: "this disc",
+  const what = { spine: "the spine", vertebra: "this vertebra", bone: "this bone", cartilage: "this piece of cartilage", disc: "this disc",
     calcium: "this calcium spot" }[name] || "this piece";
   return `${what} (${ml < 1 ? ml.toFixed(2) : ml.toFixed(0)} ml)`;
 }
 function bigQuestion(r) {
   return r.label === "spine" ? `Delete the whole spine (${r.ml} ml)?`
+    : r.label === "vertebra" ? `Delete this whole vertebra (${r.ml} ml)?`
     : `That ${r.label === "bone" ? "bone" : r.label} piece is big (${r.ml} ml). Delete all of it?`;
 }
 function afterDelete(r) {
   if (!r.deleted) { setLog(r.message || "Nothing there."); return; }
-  const what = r.label === "spine" ? "the spine" : r.label === "bone" ? "a bone" : `a piece of ${r.label}`;
+  const what = r.label === "spine" ? "the spine" : r.label === "vertebra" ? "a vertebra"
+    : r.label === "bone" ? "a bone" : `a piece of ${r.label}`;
   setLog(`Deleted ${what} (${r.ml} ml). Press Undo (Ctrl+Z) to bring it back.`);
   printSize = null;      // the print is smaller now: the next preview or export says by how much
   // the 3D model hides it straight away when it was built from the same split
@@ -703,7 +709,7 @@ $("#btnLasso").onclick = () => {
 };
 
 // ---------- lasso: draw a loop on the 3D model, remove everything of one kind inside it ----------
-const LASSO_KIND = { "1": ["bone", "spine"], "2": ["cartilage"], "3": ["disc"], "4": ["calcium"] };
+const LASSO_KIND = { "1": ["bone", "spine", "vertebra"], "2": ["cartilage"], "3": ["disc"], "4": ["calcium"] };
 const LASSO_WORDS = { "2": "cartilage", "1": "bone", "1,2": "bone and cartilage", "1,2,3,4": "bone, cartilage, discs and calcium" };
 let loopPts = null;
 function drawLoop() {
@@ -723,7 +729,7 @@ function lassoKeep(labels) {
   return (part, id) => {
     const n = pieces3d.names[id];
     if (n) return names.has(n);
-    return (part === "bone" && names.has("bone")) || (part === "calcium" && names.has("calcium")) ||
+    return ((part === "bone" || part === "spine") && names.has("bone")) || (part === "calcium" && names.has("calcium")) ||
       (part === "cartilage" && (names.has("cartilage") || names.has("disc")));
   };
 }

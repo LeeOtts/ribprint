@@ -96,6 +96,10 @@ class Settings:
     disc_min_width_mm: float = 18.0   # a disc is a wide, flat, round pad...
     disc_min_ml: float = 0.5
     disc_cut_mm: float = 2.0          # cut links thinner than ~2x this before judging shape
+    find_vertebrae: bool = True       # find where one vertebra meets the next, even where the disc is too thin
+                                      #    to show as a gap (upper back, worn or squashed discs): its dark line
+                                      #    becomes disc. Also gives back to the bone 'discs' in the middle of a
+                                      #    vertebra (dark spongy bone with no end plates around it)
     # --- calcium buildup (its own part, printed in a third colour)
     find_calcium: bool = True
     calc_hu: float = 200.0            # calcium is at least this bright (cartilage is ~80-150)...
@@ -1766,8 +1770,23 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
             discs |= layers
     discs &= ~bone
     show(bone=bone, cartilage=cart, discs=discs)
+    joints, spine_notes = [], []
+    if s.find_discs and s.find_vertebrae:
+        step(0.86, "Finding the vertebrae and the thin discs between them")
+        from . import spine
+        thin, marrow, joints, spine_notes = spine.find_joints(med, bone, discs, spacing, log=log)
+        if marrow.any():
+            discs &= ~marrow
+            bone |= marrow
+            fixes[marrow] = FIX_FILLED        # filled-in bone, like any other: taken out in the model as found
+        if thin.any():
+            bone &= ~thin
+            discs |= thin
+            fixes[thin] = 0
+        del thin, marrow
+        show(bone=bone, cartilage=cart, discs=discs)
     if discs.any():
-        log(f"Found {ndi.label(discs)[1]} spinal discs")
+        log(f"Found {ndi.label(discs, np.ones((3, 3, 3), bool))[1]} spinal discs")
     if s.find_calcium:
         step(0.93, "Looking for calcium buildup")
     calc = calcium_mask(hu_b, body, cart | discs, spacing, s, bone | dropped) if s.find_calcium else np.zeros_like(bone)
@@ -1783,6 +1802,11 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
             m[:lo] = False
             m[hi:] = False
         bone = _remove_small(bone, s.min_bone_ml, spacing)
+        joints = [j for j in joints if lo <= j["voxel"][0] < hi]
+        spine_notes = [n for n in spine_notes
+                       if lo * spacing[0] <= n["from_mm"] and n["to_mm"] < hi * spacing[0]]
+    for n in spine_notes:
+        log("Worth a look: " + n["text"])
     step(0.98, "Checking for loose pieces")
     loose = repair.loose_pieces(cart, bone, spacing)
     warnings = scan_warnings(grain, float(cart.sum() * vox_ml), description)
@@ -1795,7 +1819,9 @@ def segment(hu: np.ndarray, spacing, s: Settings | None = None,
     fixes[((kind == FIX_JOINED) & ~cart) | ((kind != FIX_JOINED) & ~bone)] = 0
     del kind
     return {"bone": bone, "cartilage": cart, "discs": discs, "calcium": calc, "body": body, "fixes": fixes,
-            "repairs": repairs, "cartilage_gaps_open": gaps_open, "loose_cartilage": loose, "left_out": left_out, "warnings": warnings,
+            "repairs": repairs, "cartilage_gaps_open": gaps_open,
+            # where one vertebra meets the next (see spine.find_joints), and places on the spine worth a look
+            "spine_joints": joints, "spine_notes": spine_notes, "loose_cartilage": loose, "left_out": left_out, "warnings": warnings,
             "grain_hu": round(float(grain), 1) if np.isfinite(grain) else None,
             "chest_range": chest_range(lungs, hu.shape[0], spacing)}
 

@@ -80,12 +80,13 @@ def test_files_and_privacy():
         assert "PatientName" in scan.phi_found
         out = os.path.join(tmp, "out")
         rep = pipeline.convert(src, out, region="whole", log=lambda *a: None)
-        for name in ("bone", "cartilage", "calcium"):
+        for name in ("bone", "spine", "cartilage", "calcium"):
             assert rep["parts"][name]["watertight"], name
         assert rep["calcium_spots_found"] >= 4
         assert rep["spinal_discs_found"] >= 9
         assert rep["warnings"] == [] and "shoulders_ml" in rep["left_out"]
-        assert rep["print_3mf"]["parts"] == ["bone", "cartilage", "calcium"]
+        assert rep["print_3mf"]["parts"] == ["bone", "spine", "cartilage", "calcium"]
+        assert os.path.exists(os.path.join(out, "spine.stl")) and isinstance(rep["vertebra_joints"], list)
         # the one-colour file is one closed outside surface, the size the report says
         assert rep["single_colour"]["watertight"]
         assert all("not watertight" not in w for w in rep["print_warnings"])
@@ -453,8 +454,74 @@ def test_cartilage_joins_one_bone_only():
     assert out[:, :, 13:18].any() and not out[:, :, 53:59].any()      # joined to A only
 
 
+def test_vertebrae_and_thin_discs(verbose=False):
+    """Joints between vertebrae are found even where the disc is too thin to show as a
+    gap (make_phantom_spine.py: thin, squashed and tilted discs), and nothing is made
+    up: no disc in a vertebra whose spongy middle is as dark as a disc, no joint where
+    two vertebrae are fused, and every true joint is either found or inside a stretch
+    the report says to check. The spine is then split into its vertebrae (one click
+    deletes one vertebra) and printed as its own part, without changing the print."""
+    import make_phantom_spine as P
+    from ribprint import pieces
+    sp = (P.SZ, P.SY, P.SX)
+    vol, truth = P.build(seed=0, return_truth=True)
+    m = segment.segment(vol, sp)
+    joints, notes = m["spine_joints"], m["spine_notes"]
+    true = P.joint_heights()
+    found = [j["z_mm"] for j in joints]
+    seen = {}
+    for z, d, _tilt in true:
+        near = [f for f in found if abs(f - z) <= 2.0]
+        checked = any(n["what"] == "no_disc_seen" and n["from_mm"] < z < n["to_mm"] for n in notes)
+        seen[z] = "found" if near else ("flagged" if checked else "missed")
+        if d == 0:
+            assert not near, f"a joint was made up where two vertebrae are fused ({z} mm): {found}"
+        assert seen[z] != "missed", (z, found, notes)
+    # every joint found is a real one
+    assert all(any(abs(f - z) <= 2.0 for z, d, _ in true if d > 0) for f in found), (found, true)
+    # discs of 2.4 mm and more, flat or tilted, are all found
+    assert all(seen[z] == "found" for z, d, _ in true if d >= 2.4), seen
+    thin = [j for j in joints if j["seen"] == "line"]
+    assert len(thin) >= 3, joints
+    dark = truth == 3
+    assert (m["discs"] & dark).sum() < 0.02 * dark.sum() and (m["bone"] & dark).sum() > 0.95 * dark.sum()
+    vb = truth >= 10
+    assert (m["bone"] & vb).sum() > 0.97 * vb.sum()
+    # the vertebrae, one piece each: a piece holds more than one vertebra only where the
+    # joint between them was not found (fused, or a disc too thin to see)
+    lab = np.zeros(vol.shape, np.uint8)
+    lab[m["bone"]], lab[m["cartilage"]], lab[m["discs"]], lab[m["calcium"]] = 1, 2, 3, 4
+    pc = pieces.split_all(lab, sp, joints=joints)
+    full = np.zeros(vol.shape, np.int32)
+    (z0, z1), (y0, y1), (x0, x1) = pc.box
+    full[z0:z1, y0:y1, x0:x1] = pc.ids
+    verts = [i for i, n in enumerate(pc.names) if n == "vertebra"]
+    assert len(verts) >= len(found), pc.names
+    for i in verts:
+        t = truth[full == i]
+        t = t[t >= 10]
+        if len(t) < 2000:
+            continue
+        counts = np.bincount(t - 10)
+        held = np.flatnonzero(counts > 0.1 * len(t))          # vertebra numbers, from 1
+        assert list(held) == list(range(held[0], held[-1] + 1)), held
+        for n in held[:-1]:                 # the joint above vertebra n is joint n - 1
+            assert seen[true[n - 1][0]] != "found", (i, held, seen)
+    # the spine is its own part, and the ribs part plus the spine part print as the bone did
+    parts = meshlib.tissue_meshes({"bone": m["bone"], "cartilage": m["cartilage"] | m["discs"],
+                                   "calcium": m["calcium"]}, sp, smooth=0)
+    assert "spine" in parts and parts["spine"] is not None
+    one = meshlib.joined_meshes({"bone": m["bone"]}, sp, 0)["bone"]
+    both = sum(abs(parts[k].volume) for k in ("bone", "spine") if parts.get(k) is not None)
+    assert abs(both - abs(one.volume)) < 0.01 * abs(one.volume), (both, one.volume)
+    if verbose:
+        print(f"vertebrae: {len(joints)} joints ({len(thin)} thin), {len(verts)} vertebrae, "
+              + ", ".join(f"{z:.0f} mm {v}" for z, v in seen.items()))
+
+
 if __name__ == "__main__":
     test_cartilage_joins_one_bone_only()
+    test_vertebrae_and_thin_discs(verbose=True)
     test_slipping_rib_gaps(verbose=True)
     test_contrast_blood_left_out(verbose=True)
     test_joins_meet_flush(verbose=True)
